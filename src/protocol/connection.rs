@@ -116,16 +116,20 @@ impl Connection {
         }
     }
 
-    /// Get the control channel (id 0).
+    /// Get or create the control channel (id 0).
+    ///
+    /// The first call creates and registers the channel. Subsequent calls
+    /// will create a new channel handle that REPLACES the old sender, which
+    /// is incorrect. Callers should store and reuse the returned channel.
     pub fn control_channel(&self) -> Channel {
         self.make_channel(0, Some("Control".to_string()))
     }
 
     /// Perform the server-side handshake.
     ///
-    /// Reads the handshake request from the client and sends the protocol
-    /// version response.
-    pub fn receive_handshake(&mut self) -> Result<(), std::io::Error> {
+    /// Returns the control channel which MUST be reused for all subsequent
+    /// control channel operations.
+    pub fn receive_handshake(&mut self) -> Result<Channel, std::io::Error> {
         assert!(!self.handshake_done);
         self.handshake_done = true;
 
@@ -152,7 +156,7 @@ impl Connection {
             )
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
 
-        Ok(())
+        Ok(control)
     }
 
     /// Create a new server-created channel (even IDs).
@@ -183,6 +187,51 @@ impl Connection {
     /// Close the connection and clean up resources.
     pub fn close(&self) {
         self.inner.close();
+    }
+
+    fn make_channel(&self, channel_id: u32, role: Option<String>) -> Channel {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut senders = self.inner.channel_senders.lock().unwrap();
+        if senders.contains_key(&channel_id) {
+            panic!(
+                "Channel {channel_id} already registered. \
+                 Channels must not be created twice — store and reuse the channel handle."
+            );
+        }
+        senders.insert(channel_id, tx);
+        let inner = Arc::new(ChannelInner::new(
+            channel_id,
+            Arc::clone(&self.inner),
+            rx,
+            role,
+        ));
+        Channel::new(inner)
+    }
+}
+
+    /// Create a lightweight handle that can be sent to another thread.
+    /// The handle can create new channels and write packets.
+    pub fn clone_for_thread(&self) -> ConnectionHandle {
+        ConnectionHandle {
+            inner: Arc::clone(&self.inner),
+            handshake_done: self.handshake_done,
+        }
+    }
+}
+
+/// A thread-safe handle to a Connection, for use in spawned threads.
+pub struct ConnectionHandle {
+    pub(crate) inner: Arc<ConnectionInner>,
+    handshake_done: bool,
+}
+
+impl ConnectionHandle {
+    pub fn new_channel(&self, role: Option<String>) -> Channel {
+        assert!(self.handshake_done);
+        let mut next = self.inner.next_channel_id.lock().unwrap();
+        let channel_id = *next << 1;
+        *next += 1;
+        self.make_channel(channel_id, role)
     }
 
     fn make_channel(&self, channel_id: u32, role: Option<String>) -> Channel {

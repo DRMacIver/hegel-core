@@ -50,7 +50,9 @@ impl PyConnection {
 
     fn receive_handshake(&mut self) -> PyResult<()> {
         let conn = self.inner.as_mut().ok_or(PyValueError::new_err("Connection closed"))?;
-        conn.receive_handshake().map_err(|e| PyConnectionError::new_err(e.to_string()))
+        conn.receive_handshake()
+            .map(|_channel| ()) // discard the channel; Python manages its own
+            .map_err(|e| PyConnectionError::new_err(e.to_string()))
     }
 
     #[getter]

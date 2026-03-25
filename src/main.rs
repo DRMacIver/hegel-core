@@ -96,13 +96,17 @@ fn run_server_socket(socket_path: &PathBuf, verbosity: &str) {
     run_server(reader_fd, writer_fd, verbosity);
 }
 
-/// Main dispatch: if HEGEL_PROTOCOL_TEST_MODE is set, use the Rust test server.
-/// Otherwise, bridge to the Python server via PyO3.
+/// Main dispatch.
+///
+/// - HEGEL_PROTOCOL_TEST_MODE: use the Rust test server
+/// - HEGEL_USE_PYTHON=1: use the Python server via PyO3
+/// - Otherwise: use the Rust server (default)
 fn run_server(reader_fd: i32, writer_fd: i32, verbosity: &str) {
     let test_mode = std::env::var("HEGEL_PROTOCOL_TEST_MODE").ok();
+    let use_python = std::env::var("HEGEL_USE_PYTHON").is_ok();
 
     if let Some(mode) = test_mode {
-        // Use the Rust test server directly - no Python needed
+        // Use the Rust test server directly
         let reader: Box<dyn Read + Send> =
             Box::new(unsafe { std::fs::File::from_raw_fd(reader_fd) });
         let writer: Box<dyn Write + Send> =
@@ -114,9 +118,22 @@ fn run_server(reader_fd: i32, writer_fd: i32, verbosity: &str) {
             Some("Server".to_string()),
         );
         hegel_core::test_server::run_test_server(&mut connection, &mode);
-    } else {
-        // Bridge to Python for the full server
+    } else if use_python {
+        // Bridge to Python for the full server (fallback)
         run_with_python(reader_fd, writer_fd, verbosity);
+    } else {
+        // Use the Rust server
+        let reader: Box<dyn Read + Send> =
+            Box::new(unsafe { std::fs::File::from_raw_fd(reader_fd) });
+        let writer: Box<dyn Write + Send> =
+            Box::new(unsafe { std::fs::File::from_raw_fd(writer_fd) });
+
+        let mut connection = hegel_core::protocol::connection::Connection::new(
+            reader,
+            writer,
+            Some("Server".to_string()),
+        );
+        hegel_core::server::run_server_on_connection(&mut connection);
     }
 }
 

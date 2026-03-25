@@ -11,17 +11,17 @@ use crate::protocol::connection::Connection;
 
 /// Run a test server in the specified error simulation mode.
 pub fn run_test_server(connection: &mut Connection, mode: &str) {
-    connection
+    let control = connection
         .receive_handshake()
         .expect("Handshake failed");
 
     let result = match mode {
-        "stop_test_on_generate" => mode_stop_test_on_generate(connection),
-        "stop_test_on_mark_complete" => mode_stop_test_on_mark_complete(connection),
-        "stop_test_on_collection_more" => mode_stop_test_on_collection_more(connection),
-        "stop_test_on_new_collection" => mode_stop_test_on_new_collection(connection),
-        "error_response" => mode_error_response(connection),
-        "empty_test" => mode_empty_test(connection),
+        "stop_test_on_generate" => mode_stop_test_on_generate(connection, &control),
+        "stop_test_on_mark_complete" => mode_stop_test_on_mark_complete(connection, &control),
+        "stop_test_on_collection_more" => mode_stop_test_on_collection_more(connection, &control),
+        "stop_test_on_new_collection" => mode_stop_test_on_new_collection(connection, &control),
+        "error_response" => mode_error_response(connection, &control),
+        "empty_test" => mode_empty_test(connection, &control),
         _ => panic!("Unknown test mode: {mode:?}"),
     };
 
@@ -35,8 +35,7 @@ pub fn run_test_server(connection: &mut Connection, mode: &str) {
     connection.close();
 }
 
-fn wait_for_run_test(connection: &mut Connection) -> Result<Channel, ChannelError> {
-    let control = connection.control_channel();
+fn wait_for_run_test(connection: &mut Connection, control: &Channel) -> Result<Channel, ChannelError> {
     let packet = control.read_request(None)?;
     let message: ciborium::Value =
         ciborium::from_reader(&packet.payload[..]).map_err(|e| {
@@ -139,8 +138,8 @@ fn send_test_done(test_channel: &Channel, passed: bool) -> Result<(), ChannelErr
 
 // --- Test modes ---
 
-fn mode_stop_test_on_generate(connection: &mut Connection) -> Result<(), ChannelError> {
-    let test_channel = wait_for_run_test(connection)?;
+fn mode_stop_test_on_generate(connection: &mut Connection, control: &Channel) -> Result<(), ChannelError> {
+    let test_channel = wait_for_run_test(connection, control)?;
 
     // First test case: handle normally
     let data_channel_1 = send_test_case(connection, &test_channel, false)?;
@@ -161,8 +160,8 @@ fn mode_stop_test_on_generate(connection: &mut Connection) -> Result<(), Channel
     send_test_done(&test_channel, true)
 }
 
-fn mode_stop_test_on_mark_complete(connection: &mut Connection) -> Result<(), ChannelError> {
-    let test_channel = wait_for_run_test(connection)?;
+fn mode_stop_test_on_mark_complete(connection: &mut Connection, control: &Channel) -> Result<(), ChannelError> {
+    let test_channel = wait_for_run_test(connection, control)?;
 
     let data_channel = send_test_case(connection, &test_channel, false)?;
     handle_normal_generate(&data_channel)?;
@@ -196,8 +195,8 @@ fn handle_commands_until(data_channel: &Channel, stop_on: &str) -> Result<u32, C
     }
 }
 
-fn mode_stop_test_on_collection_more(connection: &mut Connection) -> Result<(), ChannelError> {
-    let test_channel = wait_for_run_test(connection)?;
+fn mode_stop_test_on_collection_more(connection: &mut Connection, control: &Channel) -> Result<(), ChannelError> {
+    let test_channel = wait_for_run_test(connection, control)?;
 
     let data_channel = send_test_case(connection, &test_channel, false)?;
     let msg_id = handle_commands_until(&data_channel, "collection_more")?;
@@ -209,8 +208,8 @@ fn mode_stop_test_on_collection_more(connection: &mut Connection) -> Result<(), 
     send_test_done(&test_channel, true)
 }
 
-fn mode_stop_test_on_new_collection(connection: &mut Connection) -> Result<(), ChannelError> {
-    let test_channel = wait_for_run_test(connection)?;
+fn mode_stop_test_on_new_collection(connection: &mut Connection, control: &Channel) -> Result<(), ChannelError> {
+    let test_channel = wait_for_run_test(connection, control)?;
 
     let data_channel = send_test_case(connection, &test_channel, false)?;
     let msg_id = handle_commands_until(&data_channel, "new_collection")?;
@@ -222,8 +221,8 @@ fn mode_stop_test_on_new_collection(connection: &mut Connection) -> Result<(), C
     send_test_done(&test_channel, true)
 }
 
-fn mode_error_response(connection: &mut Connection) -> Result<(), ChannelError> {
-    let test_channel = wait_for_run_test(connection)?;
+fn mode_error_response(connection: &mut Connection, control: &Channel) -> Result<(), ChannelError> {
+    let test_channel = wait_for_run_test(connection, control)?;
 
     let data_channel = send_test_case(connection, &test_channel, false)?;
     let (msg_id, message) = read_cbor_request(&data_channel, None)?;
@@ -243,8 +242,8 @@ fn mode_error_response(connection: &mut Connection) -> Result<(), ChannelError> 
     send_test_done(&test_channel, true)
 }
 
-fn mode_empty_test(connection: &mut Connection) -> Result<(), ChannelError> {
-    let test_channel = wait_for_run_test(connection)?;
+fn mode_empty_test(connection: &mut Connection, control: &Channel) -> Result<(), ChannelError> {
+    let test_channel = wait_for_run_test(connection, control)?;
     send_test_done(&test_channel, true)
 }
 
