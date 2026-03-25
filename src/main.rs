@@ -1,3 +1,4 @@
+use std::io::{Read, Write};
 use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
 
@@ -57,7 +58,7 @@ fn run_server_stdio(verbosity: &str) {
         eprintln!("Running in stdio mode");
     }
 
-    run_with_python(protocol_in_fd, protocol_out_fd, verbosity);
+    run_server(protocol_in_fd, protocol_out_fd, verbosity);
 }
 
 fn run_server_socket(socket_path: &PathBuf, verbosity: &str) {
@@ -89,16 +90,37 @@ fn run_server_socket(socket_path: &PathBuf, verbosity: &str) {
     let reader_fd = stream.as_raw_fd();
     let writer_fd = unsafe { libc::dup(reader_fd) };
 
-    // Don't close the stream - we passed the fds to Python
+    // Don't close the stream - we passed the fds
     std::mem::forget(stream);
 
-    run_with_python(reader_fd, writer_fd, verbosity);
+    run_server(reader_fd, writer_fd, verbosity);
+}
+
+/// Main dispatch: if HEGEL_PROTOCOL_TEST_MODE is set, use the Rust test server.
+/// Otherwise, bridge to the Python server via PyO3.
+fn run_server(reader_fd: i32, writer_fd: i32, verbosity: &str) {
+    let test_mode = std::env::var("HEGEL_PROTOCOL_TEST_MODE").ok();
+
+    if let Some(mode) = test_mode {
+        // Use the Rust test server directly - no Python needed
+        let reader: Box<dyn Read + Send> =
+            Box::new(unsafe { std::fs::File::from_raw_fd(reader_fd) });
+        let writer: Box<dyn Write + Send> =
+            Box::new(unsafe { std::fs::File::from_raw_fd(writer_fd) });
+
+        let mut connection = hegel_core::protocol::connection::Connection::new(
+            reader,
+            writer,
+            Some("Server".to_string()),
+        );
+        hegel_core::test_server::run_test_server(&mut connection, &mode);
+    } else {
+        // Bridge to Python for the full server
+        run_with_python(reader_fd, writer_fd, verbosity);
+    }
 }
 
 /// Bridge to the Python server via PyO3.
-///
-/// Passes raw file descriptors to Python's server code. Python creates
-/// its own Connection from a transport wrapping these fds.
 fn run_with_python(reader_fd: i32, writer_fd: i32, verbosity: &str) {
     Python::attach(|py| {
         run_python_server(py, reader_fd, writer_fd, verbosity).unwrap_or_else(|e| {
@@ -124,9 +146,6 @@ fn run_python_server(
     let config = py.import("hegel_hypothesis.configuration")?;
     config.call_method1("set_hypothesis_home_dir", (".hegel",))?;
 
-    // Check for test mode
-    let test_mode = std::env::var("HEGEL_PROTOCOL_TEST_MODE").ok();
-
     // Create a Python transport object from the raw fds
     let transport = create_python_transport(py, reader_fd, writer_fd)?;
 
@@ -138,13 +157,8 @@ fn run_python_server(
         .getattr("Connection")?
         .call((transport,), Some(&kwargs))?;
 
-    if let Some(mode) = test_mode {
-        let test_server = py.import("hegel.test_server")?;
-        test_server.call_method1("run_test_server", (&connection, mode))?;
-    } else {
-        let server = py.import("hegel.server")?;
-        server.call_method1("run_server_on_connection", (&connection,))?;
-    }
+    let server = py.import("hegel.server")?;
+    server.call_method1("run_server_on_connection", (&connection,))?;
 
     if verbosity == "verbose" || verbosity == "debug" {
         eprintln!("Client disconnected");
@@ -189,20 +203,22 @@ class RustTransport:
         with contextlib.suppress(OSError):
             self._reader.close()
 ";
-    let main_dict = py.import("__main__")?.getattr("__dict__")?.downcast_into::<pyo3::types::PyDict>()?;
+    let main_dict = py
+        .import("__main__")?
+        .getattr("__dict__")?
+        .downcast_into::<pyo3::types::PyDict>()?;
     py.run(code, Some(&main_dict), None)?;
-    let transport_cls = main_dict.get_item("RustTransport")?.expect("RustTransport not defined");
+    let transport_cls = main_dict
+        .get_item("RustTransport")?
+        .expect("RustTransport not defined");
     transport_cls.call1((reader_fd, writer_fd))
 }
 
 /// Find the Python src/ directory.
 fn find_python_src_dir() -> String {
-    // Check if we're running from the project directory
     if std::path::Path::new("src/hegel").exists() {
         return "src".to_string();
     }
-
-    // Check relative to the binary
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             let src = parent.join("../../src");
@@ -211,6 +227,7 @@ fn find_python_src_dir() -> String {
             }
         }
     }
-
     "src".to_string()
 }
+
+use std::os::fd::FromRawFd;
