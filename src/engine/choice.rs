@@ -168,17 +168,92 @@ pub fn choice_permitted(value: &ChoiceValue, constraints: &ChoiceConstraints) ->
     }
 }
 
+/// Compute the complexity index of a choice given its constraints.
+///
+/// Index 0 is the simplest value. Higher indices are more complex.
+/// This is the primary ordering used by the shrinker.
+pub fn choice_to_index(value: &ChoiceValue, constraints: &ChoiceConstraints) -> u128 {
+    match (value, constraints) {
+        (ChoiceValue::Integer(choice), ChoiceConstraints::Integer(c)) => {
+            let choice = *choice;
+            let mut shrink_towards = c.shrink_towards;
+            if let Some(min) = c.min_value {
+                shrink_towards = shrink_towards.max(min);
+            }
+            if let Some(max) = c.max_value {
+                shrink_towards = shrink_towards.min(max);
+            }
+
+            match (c.min_value, c.max_value) {
+                (None, None) => {
+                    // unbounded
+                    zigzag_index(choice, shrink_towards)
+                }
+                (Some(min_value), None) => {
+                    // semi-bounded below
+                    if (choice - shrink_towards).unsigned_abs() <= (shrink_towards - min_value).unsigned_abs() {
+                        zigzag_index(choice, shrink_towards)
+                    } else {
+                        (choice - min_value) as u128
+                    }
+                }
+                (None, Some(max_value)) => {
+                    // semi-bounded above
+                    if (choice - shrink_towards).unsigned_abs() <= (max_value - shrink_towards).unsigned_abs() {
+                        zigzag_index(choice, shrink_towards)
+                    } else {
+                        (max_value - choice) as u128
+                    }
+                }
+                (Some(min_value), Some(max_value)) => {
+                    // bounded
+                    if (shrink_towards - min_value) < (max_value - shrink_towards) {
+                        // below exhausted first
+                        if (choice - shrink_towards).unsigned_abs() <= (shrink_towards - min_value).unsigned_abs() {
+                            zigzag_index(choice, shrink_towards)
+                        } else {
+                            (choice - min_value) as u128
+                        }
+                    } else {
+                        // above exhausted first
+                        if (choice - shrink_towards).unsigned_abs() <= (max_value - shrink_towards).unsigned_abs() {
+                            zigzag_index(choice, shrink_towards)
+                        } else {
+                            (max_value - choice) as u128
+                        }
+                    }
+                }
+            }
+        }
+        (ChoiceValue::Boolean(choice), ChoiceConstraints::Boolean(c)) => {
+            let p = c.p;
+            if !(p > f64::powi(2.0, -64) && p < (1.0 - f64::powi(2.0, -64))) {
+                // only one option possible
+                return 0;
+            }
+            if *choice { 1 } else { 0 }
+        }
+        (ChoiceValue::Float(choice), ChoiceConstraints::Float(_)) => {
+            float_to_index(*choice)
+        }
+        (ChoiceValue::String(choice), ChoiceConstraints::String(_c)) => {
+            // Simplified: use length as a proxy for complexity
+            choice.len() as u128
+        }
+        (ChoiceValue::Bytes(choice), ChoiceConstraints::Bytes(_c)) => {
+            // Simplified: use length as a proxy for complexity
+            choice.len() as u128
+        }
+        _ => 0,
+    }
+}
+
 /// Simple index for a choice value (without constraints).
-/// Used by sort_key for comparing choice sequences.
+/// Used by sort_key in pareto front for comparing choice sequences.
 pub fn choice_to_index_simple(value: &ChoiceValue) -> u128 {
     match value {
-        ChoiceValue::Integer(v) => {
-            // zigzag encoding centered at 0
-            zigzag_index(*v, 0)
-        }
-        ChoiceValue::Boolean(v) => {
-            if *v { 1 } else { 0 }
-        }
+        ChoiceValue::Integer(v) => zigzag_index(*v, 0),
+        ChoiceValue::Boolean(v) => if *v { 1 } else { 0 },
         ChoiceValue::Float(v) => float_to_index(*v),
         ChoiceValue::String(v) => v.len() as u128,
         ChoiceValue::Bytes(v) => v.len() as u128,
@@ -302,6 +377,50 @@ mod tests {
         let bool_key = choice_key(&ChoiceValue::Boolean(false));
         let int_key = choice_key(&ChoiceValue::Integer(0));
         assert_ne!(bool_key, int_key);
+    }
+
+    // Cross-validated against Python choice_to_index
+    #[test]
+    fn test_choice_to_index_integer_unbounded() {
+        let c = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: None, max_value: None, weights: None, shrink_towards: 0,
+        });
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(0), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(5), &c), 9);
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(-3), &c), 6);
+    }
+
+    #[test]
+    fn test_choice_to_index_integer_bounded() {
+        let c = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: Some(0), max_value: Some(10), weights: None, shrink_towards: 0,
+        });
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(0), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(5), &c), 5);
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(10), &c), 10);
+    }
+
+    #[test]
+    fn test_choice_to_index_boolean() {
+        let c = ChoiceConstraints::Boolean(BooleanConstraints { p: 0.5 });
+        assert_eq!(choice_to_index(&ChoiceValue::Boolean(false), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::Boolean(true), &c), 1);
+
+        // p=1.0: only one option, always index 0
+        let c1 = ChoiceConstraints::Boolean(BooleanConstraints { p: 1.0 });
+        assert_eq!(choice_to_index(&ChoiceValue::Boolean(true), &c1), 0);
+    }
+
+    #[test]
+    fn test_choice_to_index_float() {
+        let c = ChoiceConstraints::Float(FloatConstraints {
+            min_value: f64::NEG_INFINITY, max_value: f64::INFINITY,
+            allow_nan: true, smallest_nonzero_magnitude: 0.0,
+        });
+        assert_eq!(choice_to_index(&ChoiceValue::Float(0.0), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::Float(1.0), &c), 1);
+        // Python: -1.0 -> 18446744073709551617 = (1 << 64) | 1
+        assert_eq!(choice_to_index(&ChoiceValue::Float(-1.0), &c), (1u128 << 64) | 1);
     }
 
     #[test]
