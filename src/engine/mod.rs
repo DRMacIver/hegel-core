@@ -8,6 +8,7 @@ pub mod junkdrawer;
 pub mod pareto;
 pub mod providers;
 pub mod runner;
+pub mod schema;
 pub mod shrinker;
 pub mod py_database;
 pub mod py_intervalsets;
