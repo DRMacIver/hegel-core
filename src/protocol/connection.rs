@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::Sender;
 
-use crate::protocol::channel::{Channel, ChannelInner, is_shutdown, shutdown_packet};
+use crate::protocol::channel::{Channel, ChannelInner, shutdown_packet};
 use crate::protocol::packet::{
     Packet, read_packet, write_packet, CLOSE_CHANNEL_MESSAGE_ID, CLOSE_CHANNEL_PAYLOAD,
 };
@@ -100,10 +100,6 @@ impl Connection {
             channel_senders: Mutex::new(HashMap::new()),
             next_channel_id: Mutex::new(1),
         });
-
-        // Create control channel (id 0) before starting reader thread
-        let control_channel_id = 0u32;
-        // We'll register it when control_channel() is called
 
         // Background reader thread
         let reader_inner = Arc::clone(&inner);
