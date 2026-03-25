@@ -207,8 +207,6 @@ impl Connection {
         ));
         Channel::new(inner)
     }
-}
-
     /// Create a lightweight handle that can be sent to another thread.
     /// The handle can create new channels and write packets.
     pub fn clone_for_thread(&self) -> ConnectionHandle {

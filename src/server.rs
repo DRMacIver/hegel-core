@@ -12,7 +12,7 @@ use crate::engine::providers::HypothesisProvider;
 use crate::engine::schema::{generate_from_schema, SchemaError};
 use crate::engine::utils::calc_p_continue;
 use crate::protocol::channel::{Channel, ChannelError};
-use crate::protocol::connection::{Connection, ConnectionHandle};
+use crate::protocol::connection::Connection;
 
 /// Run the full server on a connection.
 ///
@@ -22,8 +22,6 @@ pub fn run_server_on_connection(connection: &mut Connection) {
     let control = connection
         .receive_handshake()
         .expect("Handshake failed");
-
-    let mut pending_threads = Vec::new();
 
     loop {
         let packet = match control.read_request(None) {
@@ -52,28 +50,18 @@ pub fn run_server_on_connection(connection: &mut Connection) {
                 .write_reply(packet.message_id, &ciborium::Value::Bool(true))
                 .expect("Failed to reply to run_test");
 
-            // Run the test in a thread so we can handle concurrent run_test
-            // commands (hegel-rust runs tests in parallel).
-            let conn = connection.clone_for_thread();
             let seed = seed.unwrap_or(rand::random());
-            let handle = std::thread::spawn(move || {
-                let result = run_test(&conn, &test_channel, test_cases, seed);
-                if let Ok(mut pending) = test_channel.send_request(&cbor_map(vec![
-                    ("event", ciborium::Value::Text("test_done".to_string())),
-                    ("results", result_to_cbor(&result)),
-                ])) {
-                    let _ = pending.get();
-                }
-            });
-            pending_threads.push(handle);
+            let result = run_test(connection, &test_channel, test_cases, seed);
+
+            if let Ok(mut pending) = test_channel.send_request(&cbor_map(vec![
+                ("event", ciborium::Value::Text("test_done".to_string())),
+                ("results", result_to_cbor(&result)),
+            ])) {
+                let _ = pending.get();
+            }
         } else {
             break;
         }
-    }
-
-    // Wait for any pending test threads
-    for handle in pending_threads {
-        let _ = handle.join();
     }
 
     connection.close();
