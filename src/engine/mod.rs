@@ -6,5 +6,6 @@ pub mod intervalsets;
 pub mod junkdrawer;
 pub mod providers;
 pub mod py_database;
+pub mod py_intervalsets;
 pub mod shrinking;
 pub mod utils;
