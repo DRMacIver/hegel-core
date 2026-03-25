@@ -149,10 +149,12 @@ fn run_python_server(
     let config = py.import("hegel_hypothesis.configuration")?;
     config.call_method1("set_hypothesis_home_dir", (".hegel",))?;
 
-    // Create a Python transport object from the raw fds
+    // Create a Python transport from the raw fds, then use the Python
+    // Connection class. The Rust protocol layer can't be used here due to
+    // GIL deadlock: the reader thread needs the GIL to call recv(), but
+    // the main thread holds it. Will be used once the full engine is Rust.
     let transport = create_python_transport(py, reader_fd, writer_fd)?;
 
-    // Create Connection using the Python protocol code
     let connection_mod = py.import("hegel.protocol.connection")?;
     let kwargs = pyo3::types::PyDict::new(py);
     kwargs.set_item("name", "Server")?;

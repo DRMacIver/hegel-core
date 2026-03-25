@@ -7,6 +7,7 @@
 use pyo3::prelude::*;
 
 use crate::engine::{py_database, py_intervalsets};
+use crate::protocol::py_protocol;
 
 /// Create and register the hegel_core_rs module in the Python interpreter.
 ///
@@ -19,6 +20,10 @@ pub fn register_module(py: Python<'_>) -> PyResult<()> {
 
     // Register IntervalSet
     py_intervalsets::register(&module)?;
+
+    // Protocol classes registered but not used in server path yet
+    // due to GIL deadlock with reader thread.
+    // py_protocol::register(&module)?;
 
     // Add the module to sys.modules so Python can import it
     let sys = py.import("sys")?;

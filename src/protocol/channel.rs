@@ -198,7 +198,7 @@ impl ChannelInner {
         Ok(())
     }
 
-    fn read_reply(&self, message_id: u32) -> Result<Packet, ChannelError> {
+    pub fn read_reply(&self, message_id: u32) -> Result<Packet, ChannelError> {
         let timeout = channel_timeout();
         loop {
             if let Some(packet) = self.replies.lock().unwrap().remove(&message_id) {
