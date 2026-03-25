@@ -9,49 +9,16 @@
 # 2. `cargo test` passes with 100% line coverage
 # 3. The hegel-rust test suite passes against our binary
 # 4. No Python files remain outside reference/ and scripts/
-#
-# Emergency stop protocol:
-#   If the agent's last message contains "EMERGENCY_STOP", this script
-#   implements a two-phase confirmation. First request: rejected. Second
-#   consecutive request with no git changes in between: accepted.
 
 set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-STOP_STATE_FILE="$PROJECT_DIR/.porting-stop-state"
 FAILURES=()
 
 # Read hook input from stdin
 HOOK_INPUT="$(cat)"
-
-# --- Emergency stop check ---
-check_emergency_stop() {
-    if echo "$HOOK_INPUT" | grep -qi "EMERGENCY_STOP"; then
-        CURRENT_SHA="$(git rev-parse HEAD 2>/dev/null || echo 'unknown')"
-
-        if [[ -f "$STOP_STATE_FILE" ]]; then
-            PREVIOUS_SHA="$(cat "$STOP_STATE_FILE")"
-            if [[ "$CURRENT_SHA" == "$PREVIOUS_SHA" ]]; then
-                rm -f "$STOP_STATE_FILE"
-                echo '{"decision": "allow", "reason": "Emergency stop accepted. No changes since last request. Review CUT.md."}'
-                exit 0
-            else
-                echo "$CURRENT_SHA" > "$STOP_STATE_FILE"
-                echo '{"decision": "block", "reason": "Changes detected since last EMERGENCY_STOP. Request again without making changes."}'
-                exit 0
-            fi
-        else
-            echo "$CURRENT_SHA" > "$STOP_STATE_FILE"
-            echo '{"decision": "block", "reason": "Are you sure? Try harder first. Check reference/, try different approaches, update CUT.md. Request EMERGENCY_STOP again with no changes to confirm."}'
-            exit 0
-        fi
-    fi
-
-    # Clear emergency state on non-emergency stop attempts
-    rm -f "$STOP_STATE_FILE"
-}
 
 # --- Criterion 1: cargo build produces a binary ---
 check_build() {
@@ -106,9 +73,6 @@ check_no_python() {
 
 # --- Main ---
 
-# Check for emergency stop first
-check_emergency_stop
-
 # Run fast checks first; skip slow ones if we already have failures
 check_no_python
 check_build
@@ -130,9 +94,9 @@ else
     for f in "${FAILURES[@]}"; do
         FAIL_MSG="$FAIL_MSG\n- $f"
     done
-    FAIL_MSG="$FAIL_MSG\n\nKeep working. Include EMERGENCY_STOP if truly stuck."
+    FAIL_MSG="$FAIL_MSG\n\nKeep working."
 
-    # Escape for JSON (newlines → \n, quotes → \")
+    # Escape for JSON
     FAIL_MSG_ESCAPED=$(echo -e "$FAIL_MSG" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()).strip("\""))')
 
     echo "{\"decision\": \"block\", \"reason\": \"$FAIL_MSG_ESCAPED\"}"
