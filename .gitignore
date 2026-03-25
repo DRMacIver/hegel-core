@@ -32,3 +32,11 @@ dist/
 .claude/*.local.json
 .claude/*.local
 .claude-reliability/
+
+reference
+
+# Rust
+target/
+Cargo.lock
+.hegel-rust-tests/
+.porting-stop-state
