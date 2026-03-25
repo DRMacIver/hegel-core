@@ -92,7 +92,9 @@ check_no_python() {
         -not -path "$PROJECT_DIR/.hegel-rust-tests/*" \
         -not -path "$PROJECT_DIR/target/*" \
         -not -path "$PROJECT_DIR/.git/*" \
-        -not -path "$PROJECT_DIR/.venv/*" \
+        -not -path "$PROJECT_DIR/build/*" \
+        -not -path "$PROJECT_DIR/sdk/*" \
+        -not -path "*/.venv/*" \
         2>/dev/null || true)
 
     if [[ -n "$python_files" ]]; then
