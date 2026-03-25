@@ -1,6 +1,7 @@
 pub mod choice;
 pub mod data;
 pub mod database;
+pub mod datatree;
 pub mod floats;
 pub mod intervalsets;
 pub mod junkdrawer;
