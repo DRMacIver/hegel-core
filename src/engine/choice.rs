@@ -168,6 +168,23 @@ pub fn choice_permitted(value: &ChoiceValue, constraints: &ChoiceConstraints) ->
     }
 }
 
+/// Simple index for a choice value (without constraints).
+/// Used by sort_key for comparing choice sequences.
+pub fn choice_to_index_simple(value: &ChoiceValue) -> u128 {
+    match value {
+        ChoiceValue::Integer(v) => {
+            // zigzag encoding centered at 0
+            zigzag_index(*v, 0)
+        }
+        ChoiceValue::Boolean(v) => {
+            if *v { 1 } else { 0 }
+        }
+        ChoiceValue::Float(v) => float_to_index(*v),
+        ChoiceValue::String(v) => v.len() as u128,
+        ChoiceValue::Bytes(v) => v.len() as u128,
+    }
+}
+
 /// A hashable key for a choice value, used for deduplication.
 /// Distinguishes -0.0/0.0 and bool/int.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
