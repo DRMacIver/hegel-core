@@ -10,7 +10,10 @@ from typing import Any
 import cbor2
 from hegel_hypothesis import HealthCheck, settings
 from hegel_hypothesis.control import BuildContext
-from hegel_hypothesis.database import DirectoryBasedExampleDatabase
+try:
+    from hegel_core_rs import DirectoryBasedExampleDatabase
+except ImportError:
+    from hegel_hypothesis.database import DirectoryBasedExampleDatabase
 from hegel_hypothesis.errors import (
     FailedHealthCheck,
     Flaky,

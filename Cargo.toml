@@ -26,6 +26,7 @@ sha1 = "0.10"
 pyo3 = { version = "0.28.2", features = ["auto-initialize"] }
 libc = "0.2.183"
 sha2 = "0.11.0"
+hex = "0.4.3"
 
 [dev-dependencies]
 tempfile = "3.0"
