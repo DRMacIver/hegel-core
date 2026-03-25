@@ -95,33 +95,109 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
 mod tests {
     use super::*;
 
+    // These tests are cross-validated against the Python implementation.
+    // Each expected value was produced by running:
+    //   Integer.shrink(initial, predicate)
+    // in the vendored hegel_hypothesis.
+
     #[test]
     fn test_shrink_to_zero() {
-        let result = shrink_integer(100, |_| true);
-        assert_eq!(result, 0);
+        assert_eq!(shrink_integer(100, |_| true), 0);
     }
 
     #[test]
     fn test_shrink_to_minimum() {
-        let result = shrink_integer(100, |x| x >= 42);
-        assert_eq!(result, 42);
+        assert_eq!(shrink_integer(100, |x| x >= 42), 42);
     }
 
     #[test]
     fn test_shrink_no_change() {
-        let result = shrink_integer(0, |x| x == 0);
-        assert_eq!(result, 0);
+        assert_eq!(shrink_integer(0, |x| x == 0), 0);
     }
 
     #[test]
     fn test_shrink_to_one() {
-        let result = shrink_integer(1000, |x| x > 0);
-        assert_eq!(result, 1);
+        assert_eq!(shrink_integer(1000, |x| x > 0), 1);
     }
 
     #[test]
     fn test_shrink_power_of_two() {
-        let result = shrink_integer(1000, |x| x >= 64);
-        assert_eq!(result, 64);
+        assert_eq!(shrink_integer(1000, |x| x >= 64), 64);
+    }
+
+    #[test]
+    fn test_shrink_high_minimum() {
+        // Python: Integer.shrink(255, lambda x: x >= 200) == 200
+        assert_eq!(shrink_integer(255, |x| x >= 200), 200);
+    }
+
+    #[test]
+    fn test_shrink_large_to_small() {
+        // Python: Integer.shrink(1000000, lambda x: x >= 999) == 999
+        assert_eq!(shrink_integer(1_000_000, |x| x >= 999), 999);
+    }
+
+    #[test]
+    fn test_shrink_odd() {
+        // Python: Integer.shrink(7, lambda x: x % 2 == 1) == 1
+        assert_eq!(shrink_integer(7, |x| x % 2 == 1), 1);
+    }
+
+    #[test]
+    fn test_shrink_range() {
+        // Python: Integer.shrink(100, lambda x: 50 <= x <= 60) == 50
+        assert_eq!(shrink_integer(100, |x| x >= 50 && x <= 60), 50);
+    }
+
+    // Cross-validation with Python on modular predicates
+    #[test]
+    fn test_shrink_mod3_eq1() {
+        // Python: Integer.shrink(2548, lambda x: x % 3 == 1) == 1
+        assert_eq!(shrink_integer(2548, |x| x % 3 == 1), 1);
+    }
+
+    #[test]
+    fn test_shrink_mod2_eq1() {
+        // Python: Integer.shrink(5515, lambda x: x % 2 == 1) == 1
+        assert_eq!(shrink_integer(5515, |x| x % 2 == 1), 1);
+    }
+
+    #[test]
+    fn test_shrink_mod5_eq0() {
+        // Python: Integer.shrink(1520, lambda x: x % 5 == 0) == 0
+        assert_eq!(shrink_integer(1520, |x| x % 5 == 0), 0);
+    }
+
+    #[test]
+    fn test_shrink_mod6_eq2() {
+        // Python: Integer.shrink(5636, lambda x: x % 6 == 2) == 176
+        // This is harder — not a trivial minimum
+        let result = shrink_integer(5636, |x| x % 6 == 2);
+        // Must satisfy the predicate
+        assert_eq!(result % 6, 2);
+        // Should be <= 176 (Python's result)
+        assert!(result <= 176, "got {result}, expected <= 176");
+    }
+
+    // Bulk cross-validation: >=threshold predicates always find exact threshold
+    #[test]
+    fn test_shrink_threshold_exact() {
+        let cases = [
+            (83810u64, 14592u64),
+            (3278, 3037),
+            (36048, 16049),
+            (96530, 13434),
+            (88696, 71482),
+            (55302, 2082),
+            (3905, 383),
+            (99458, 20926),
+        ];
+        for (initial, threshold) in cases {
+            let result = shrink_integer(initial, |x| x >= threshold);
+            assert_eq!(
+                result, threshold,
+                "shrink_integer({initial}, >= {threshold}) = {result}"
+            );
+        }
     }
 }
