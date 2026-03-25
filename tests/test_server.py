@@ -5,8 +5,8 @@ import time
 from threading import Thread
 
 import pytest
-from hypothesis import strategies as st
-from hypothesis.errors import UnsatisfiedAssumption
+from hegel_hypothesis import strategies as st
+from hegel_hypothesis.errors import UnsatisfiedAssumption
 
 from hegel.protocol import Connection, RequestError
 from hegel.schema import FROM_SCHEMA_CACHE, from_schema
@@ -599,7 +599,7 @@ def test_flaky_data_generation(client, monkeypatch):
     custom strategy, simulating what happens when the datatree detects
     inconsistent choice types.
     """
-    from hypothesis.errors import FlakyStrategyDefinition as FSD
+    from hegel_hypothesis.errors import FlakyStrategyDefinition as FSD
 
     import hegel.server
 
@@ -653,7 +653,7 @@ def test_flaky_test_results(client):
 def test_flaky_message_for_non_strategy_flaky():
     """Test that _flaky_message returns the test result message for
     non-FlakyStrategyDefinition errors like FlakyReplay."""
-    from hypothesis.errors import FlakyReplay
+    from hegel_hypothesis.errors import FlakyReplay
 
     from hegel.server import FLAKY_TEST_RESULT_MSG, _flaky_message
 

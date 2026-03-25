@@ -8,20 +8,20 @@ from random import Random
 from typing import Any
 
 import cbor2
-from hypothesis import HealthCheck, settings
-from hypothesis.control import BuildContext
-from hypothesis.database import DirectoryBasedExampleDatabase
-from hypothesis.errors import (
+from hegel_hypothesis import HealthCheck, settings
+from hegel_hypothesis.control import BuildContext
+from hegel_hypothesis.database import DirectoryBasedExampleDatabase
+from hegel_hypothesis.errors import (
     FailedHealthCheck,
     Flaky,
     FlakyStrategyDefinition,
     StopTest,
     UnsatisfiedAssumption,
 )
-from hypothesis.internal.conjecture.data import ConjectureData, Status
-from hypothesis.internal.conjecture.engine import ConjectureRunner, ExitReason
-from hypothesis.internal.conjecture.shrinker import sort_key
-from hypothesis.internal.conjecture.utils import calc_label_from_name, many
+from hegel_hypothesis.internal.conjecture.data import ConjectureData, Status
+from hegel_hypothesis.internal.conjecture.engine import ConjectureRunner, ExitReason
+from hegel_hypothesis.internal.conjecture.shrinker import sort_key
+from hegel_hypothesis.internal.conjecture.utils import calc_label_from_name, many
 
 from hegel.protocol import Channel, Connection, ProtocolError
 from hegel.schema import from_schema
@@ -103,7 +103,7 @@ class Variables:
                 i = data.draw_integer(
                     min_value=0,
                     max_value=len(self.variables) - 1,
-                    # Follows convention from hypothesis.stateful.Bundle.
+                    # Follows convention from hegel_hypothesis.stateful.Bundle.
                     # Apparently this shrinks better because it means that
                     # problems found later on are easier to shrink because
                     # there's no padding.

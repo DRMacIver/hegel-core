@@ -2,11 +2,11 @@ import hashlib
 import json
 from typing import Any
 
-from hypothesis import strategies as st
-from hypothesis.internal.cache import LRUCache
-from hypothesis.internal.conjecture.data import ConjectureData
-from hypothesis.provisional import domains, urls
-from hypothesis.strategies import SearchStrategy
+from hegel_hypothesis import strategies as st
+from hegel_hypothesis.internal.cache import LRUCache
+from hegel_hypothesis.internal.conjecture.data import ConjectureData
+from hegel_hypothesis.provisional import domains, urls
+from hegel_hypothesis.strategies import SearchStrategy
 
 FROM_SCHEMA_CACHE: LRUCache = LRUCache(1024)
 

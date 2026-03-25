@@ -3,7 +3,7 @@ import struct
 import zlib
 
 import pytest
-from hypothesis import given, strategies as st
+from hegel_hypothesis import given, strategies as st
 
 from hegel.protocol import Packet, ProtocolError
 from hegel.protocol.packet import (

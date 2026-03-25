@@ -4,9 +4,9 @@ import re
 import cbor2
 import pytest
 from cbor2 import _decoder as cbor2_python
-from hypothesis import given, settings as Settings, strategies as st
-from hypothesis._settings import local_settings
-from hypothesis.control import _current_build_context
+from hegel_hypothesis import given, settings as Settings, strategies as st
+from hegel_hypothesis._settings import local_settings
+from hegel_hypothesis.control import _current_build_context
 
 from hegel.schema import from_schema
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from hypothesis import (
+from hegel_hypothesis import (
     Phase,
     currently_in_test_context,
     given,

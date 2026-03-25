@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 import click
-from hypothesis import Verbosity
-from hypothesis.configuration import set_hypothesis_home_dir
+from hegel_hypothesis import Verbosity
+from hegel_hypothesis.configuration import set_hypothesis_home_dir
 
 from hegel.protocol.connection import Connection
 from hegel.server import run_server_on_connection
