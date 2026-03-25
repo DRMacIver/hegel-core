@@ -255,11 +255,12 @@ impl ConnectionHandle {
 
     fn make_channel(&self, channel_id: u32, role: Option<String>) -> Channel {
         let (tx, rx) = crossbeam_channel::unbounded();
-        self.inner
-            .channel_senders
-            .lock()
-            .unwrap()
-            .insert(channel_id, tx);
+        let mut senders = self.inner.channel_senders.lock().unwrap();
+        if senders.contains_key(&channel_id) {
+            panic!("Channel {channel_id} already registered");
+        }
+        senders.insert(channel_id, tx);
+        drop(senders);
         let inner = Arc::new(ChannelInner::new(
             channel_id,
             Arc::clone(&self.inner),

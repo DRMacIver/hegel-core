@@ -1,8 +1,7 @@
 //! The main Hegel server logic.
 //!
-//! Handles the run_test command by creating a ConjectureRunner-like loop
-//! that communicates with the client over the protocol, using the Rust
-//! engine for value generation and shrinking.
+//! Handles the run_test command, generating values from schemas
+//! and communicating with the client over the protocol.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -12,51 +11,29 @@ use crate::engine::providers::HypothesisProvider;
 use crate::engine::schema::{generate_from_schema, SchemaError};
 use crate::engine::utils::calc_p_continue;
 use crate::protocol::channel::{Channel, ChannelError};
-
-fn debug_log(msg: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/hegel-rust-debug.log") {
-        use std::io::Write;
-        writeln!(f, "[server] {msg}").ok();
-        f.flush().ok();
-    }
-}
-use crate::protocol::connection::Connection;
+use crate::protocol::connection::{Connection, ConnectionHandle};
 
 /// Run the full server on a connection.
-///
-/// Performs the handshake, then processes run_test commands on the
-/// control channel.
 pub fn run_server_on_connection(connection: &mut Connection) {
     let control = connection
         .receive_handshake()
         .expect("Handshake failed");
 
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/hegel-rust-debug.log") {
-        use std::io::Write;
-        writeln!(f, "[rust-server] handshake done").ok();
-    }
+    let mut pending_threads = Vec::new();
 
     loop {
-        debug_log("waiting for control command");
         let packet = match control.read_request(None) {
             Ok(p) => p,
             Err(ChannelError::ConnectionClosed) | Err(ChannelError::Io(_)) => break,
-            Err(e) => {
-                debug_log(&format!("control read error: {e}"));
-                break;
-            }
+            Err(_) => break,
         };
 
         let message: ciborium::Value = match ciborium::from_reader(&packet.payload[..]) {
             Ok(v) => v,
-            Err(e) => {
-                debug_log(&format!("cbor decode error: {e}"));
-                break;
-            }
+            Err(_) => break,
         };
 
         let command = cbor_get_str(&message, "command").unwrap_or("");
-        debug_log(&format!("got command: {command}"));
         if command == "run_test" {
             let channel_id = cbor_get_u32(&message, "channel_id").expect("missing channel_id");
             let test_cases = cbor_get_usize(&message, "test_cases").unwrap_or(100);
@@ -71,24 +48,92 @@ pub fn run_server_on_connection(connection: &mut Connection) {
                 .write_reply(packet.message_id, &ciborium::Value::Bool(true))
                 .expect("Failed to reply to run_test");
 
+            let conn = connection.clone_for_thread();
             let seed = seed.unwrap_or(rand::random());
-            let result = run_test(connection, &test_channel, test_cases, seed);
 
-            if let Ok(mut pending) = test_channel.send_request(&cbor_map(vec![
-                ("event", ciborium::Value::Text("test_done".to_string())),
-                ("results", result_to_cbor(&result)),
-            ])) {
-                let _ = pending.get();
-            }
+            let handle = std::thread::spawn(move || {
+                run_single_test(&conn, test_channel, test_cases, seed);
+            });
+            pending_threads.push(handle);
         } else {
             break;
         }
     }
 
+    for handle in pending_threads {
+        let _ = handle.join();
+    }
+
     connection.close();
 }
 
-/// Result of a test run.
+/// Run a single test: generate test cases, send test_done, do final replay.
+fn run_single_test(
+    conn: &ConnectionHandle,
+    test_channel: Channel,
+    test_cases: usize,
+    seed: u64,
+) {
+    let (result, interesting_replays) = run_test(conn, &test_channel, test_cases, seed);
+
+    // Send test_done
+    if let Ok(mut pending) = test_channel.send_request(&cbor_map(vec![
+        ("event", ciborium::Value::Text("test_done".to_string())),
+        ("results", result_to_cbor(&result)),
+    ])) {
+        let _ = pending.get();
+    }
+
+    // Final replay of interesting examples
+    for replay_values in &interesting_replays {
+        let replay_ch = conn.new_channel(Some("Replay".to_string()));
+        let rc_id = replay_ch.channel_id();
+
+        if let Ok(mut pending) = test_channel.send_request(&cbor_map(vec![
+            ("event", ciborium::Value::Text("test_case".to_string())),
+            ("channel_id", ciborium::Value::Integer((rc_id as i64).into())),
+            ("is_final", ciborium::Value::Bool(true)),
+        ])) {
+            let _ = pending.get();
+        }
+
+        let mut replay_idx = 0usize;
+        let mut replay_done = false;
+        while !replay_done {
+            let pkt = match replay_ch.read_request(Some(Duration::from_secs(30))) {
+                Ok(p) => p,
+                Err(_) => break,
+            };
+            let msg: ciborium::Value = match ciborium::from_reader(&pkt.payload[..]) {
+                Ok(v) => v,
+                Err(_) => break,
+            };
+            let cmd = cbor_get_str(&msg, "command").unwrap_or("");
+            match cmd {
+                "generate" => {
+                    let val = if replay_idx < replay_values.len() {
+                        &replay_values[replay_idx]
+                    } else {
+                        &ciborium::Value::Null
+                    };
+                    replay_idx += 1;
+                    let _ = replay_ch.write_reply(pkt.message_id, val);
+                }
+                "start_span" | "stop_span" | "target" => {
+                    let _ = replay_ch.write_reply(pkt.message_id, &ciborium::Value::Null);
+                }
+                "mark_complete" => {
+                    replay_done = true;
+                    let _ = replay_ch.write_reply(pkt.message_id, &ciborium::Value::Null);
+                }
+                _ => {
+                    let _ = replay_ch.write_reply(pkt.message_id, &ciborium::Value::Null);
+                }
+            }
+        }
+    }
+}
+
 struct TestResult {
     passed: bool,
     test_cases: usize,
@@ -96,71 +141,36 @@ struct TestResult {
     invalid_test_cases: usize,
     interesting_test_cases: usize,
     seed: u64,
-    error: Option<String>,
-    flaky: Option<String>,
 }
 
 fn result_to_cbor(r: &TestResult) -> ciborium::Value {
-    let mut entries = vec![
-        (
-            ciborium::Value::Text("passed".to_string()),
-            ciborium::Value::Bool(r.passed),
-        ),
-        (
-            ciborium::Value::Text("test_cases".to_string()),
-            ciborium::Value::Integer((r.test_cases as i64).into()),
-        ),
-        (
-            ciborium::Value::Text("valid_test_cases".to_string()),
-            ciborium::Value::Integer((r.valid_test_cases as i64).into()),
-        ),
-        (
-            ciborium::Value::Text("invalid_test_cases".to_string()),
-            ciborium::Value::Integer((r.invalid_test_cases as i64).into()),
-        ),
-        (
-            ciborium::Value::Text("interesting_test_cases".to_string()),
-            ciborium::Value::Integer((r.interesting_test_cases as i64).into()),
-        ),
-        (
-            ciborium::Value::Text("seed".to_string()),
-            ciborium::Value::Text(r.seed.to_string()),
-        ),
-    ];
-    if let Some(error) = &r.error {
-        entries.push((
-            ciborium::Value::Text("error".to_string()),
-            ciborium::Value::Text(error.clone()),
-        ));
-    }
-    if let Some(flaky) = &r.flaky {
-        entries.push((
-            ciborium::Value::Text("flaky".to_string()),
-            ciborium::Value::Text(flaky.clone()),
-        ));
-    }
-    ciborium::Value::Map(entries)
+    ciborium::Value::Map(vec![
+        (s("passed"), ciborium::Value::Bool(r.passed)),
+        (s("test_cases"), int(r.test_cases)),
+        (s("valid_test_cases"), int(r.valid_test_cases)),
+        (s("invalid_test_cases"), int(r.invalid_test_cases)),
+        (s("interesting_test_cases"), int(r.interesting_test_cases)),
+        (s("seed"), ciborium::Value::Text(r.seed.to_string())),
+    ])
 }
 
-/// Run a single test with the given parameters.
 fn run_test(
-    connection: &Connection,
+    conn: &ConnectionHandle,
     channel: &Channel,
     test_cases: usize,
     seed: u64,
-) -> TestResult {
+) -> (TestResult, Vec<Vec<ciborium::Value>>) {
     let mut provider = HypothesisProvider::new(seed);
     let mut valid = 0usize;
     let mut invalid = 0usize;
     let mut interesting = 0usize;
     let mut total = 0usize;
+    let mut interesting_replays: Vec<Vec<ciborium::Value>> = Vec::new();
 
-    for tc_num in 0..test_cases {
-        // Create a test case channel
-        let test_case_channel = connection.new_channel(Some("Test Case".to_string()));
-        let tc_id = test_case_channel.channel_id();
+    for _ in 0..test_cases {
+        let tc_channel = conn.new_channel(Some("Test Case".to_string()));
+        let tc_id = tc_channel.channel_id();
 
-        // Send test_case event
         let event = cbor_map(vec![
             ("event", ciborium::Value::Text("test_case".to_string())),
             ("channel_id", ciborium::Value::Integer((tc_id as i64).into())),
@@ -175,15 +185,14 @@ fn run_test(
             Err(_) => break,
         }
 
-        // Handle client requests on the test case channel
         let mut done = false;
         let mut status = Status::Valid;
-        let mut interesting_origin: Option<String> = None;
         let mut collections: HashMap<String, CollectionState> = HashMap::new();
         let mut collection_counter: HashMap<String, usize> = HashMap::new();
+        let mut tc_generated_values: Vec<ciborium::Value> = Vec::new();
 
         while !done {
-            let packet = match test_case_channel.read_request(Some(Duration::from_secs(30))) {
+            let packet = match tc_channel.read_request(Some(Duration::from_secs(30))) {
                 Ok(p) => p,
                 Err(_) => {
                     done = true;
@@ -205,9 +214,12 @@ fn run_test(
                     let schema = cbor_get(&message, "schema");
                     match schema {
                         Some(s) => match generate_from_schema(s, &mut provider) {
-                            Ok(v) => v,
+                            Ok(v) => {
+                                tc_generated_values.push(v.clone());
+                                v
+                            }
                             Err(SchemaError::UnsupportedType(t)) => {
-                                test_case_channel
+                                tc_channel
                                     .write_reply_error(
                                         packet.message_id,
                                         &format!("Unsupported schema type: {t}"),
@@ -217,7 +229,7 @@ fn run_test(
                                 continue;
                             }
                             Err(e) => {
-                                test_case_channel
+                                tc_channel
                                     .write_reply_error(
                                         packet.message_id,
                                         &e.to_string(),
@@ -237,7 +249,6 @@ fn run_test(
                     done = true;
                     let status_str = cbor_get_str(&message, "status").unwrap_or("VALID");
                     status = Status::from_str(status_str).unwrap_or(Status::Valid);
-                    interesting_origin = cbor_get_str(&message, "origin").map(|s| s.to_string());
                     ciborium::Value::Null
                 }
                 "new_collection" => {
@@ -253,23 +264,16 @@ fn run_test(
                         average_size - min_size as f64,
                         (max_size - min_size) as f64,
                     );
-                    collections.insert(
-                        name.clone(),
-                        CollectionState {
-                            min_size,
-                            max_size,
-                            p_continue,
-                            count: 0,
-                            rejections: 0,
-                            force_stop: false,
-                        },
-                    );
+                    collections.insert(name.clone(), CollectionState {
+                        min_size, max_size, p_continue,
+                        count: 0, rejections: 0, force_stop: false,
+                    });
                     ciborium::Value::Text(name)
                 }
                 "collection_more" => {
                     let coll_name = cbor_get_str(&message, "collection").unwrap_or("");
                     if let Some(coll) = collections.get_mut(coll_name) {
-                        let should_continue = if coll.min_size == coll.max_size {
+                        let cont = if coll.min_size == coll.max_size {
                             coll.count < coll.min_size
                         } else if coll.force_stop || coll.count >= coll.max_size {
                             false
@@ -278,10 +282,8 @@ fn run_test(
                         } else {
                             provider.draw_boolean(coll.p_continue)
                         };
-                        if should_continue {
-                            coll.count += 1;
-                        }
-                        ciborium::Value::Bool(should_continue)
+                        if cont { coll.count += 1; }
+                        ciborium::Value::Bool(cont)
                     } else {
                         ciborium::Value::Bool(false)
                     }
@@ -291,7 +293,7 @@ fn run_test(
                     if let Some(coll) = collections.get_mut(coll_name) {
                         coll.count = coll.count.saturating_sub(1);
                         coll.rejections += 1;
-                        if coll.rejections > 3.max(2 * coll.count) {
+                        if coll.rejections > 3usize.max(2 * coll.count) {
                             if coll.count < coll.min_size {
                                 status = Status::Invalid;
                                 done = true;
@@ -302,27 +304,21 @@ fn run_test(
                     }
                     ciborium::Value::Null
                 }
-                "new_pool" => {
-                    // Variable pools - simplified implementation
-                    ciborium::Value::Integer(0.into())
-                }
+                "new_pool" => ciborium::Value::Integer(0.into()),
                 "pool_add" | "pool_consume" | "pool_generate" => {
-                    // Simplified pool implementation
                     ciborium::Value::Integer(1.into())
                 }
                 _ => {
-                    test_case_channel
-                        .write_reply_error(
-                            packet.message_id,
-                            &format!("Unknown command: {command}"),
-                            "ValueError",
-                        )
-                        .ok();
+                    tc_channel.write_reply_error(
+                        packet.message_id,
+                        &format!("Unknown command: {command}"),
+                        "ValueError",
+                    ).ok();
                     continue;
                 }
             };
 
-            let _ = test_case_channel.write_reply(packet.message_id, &reply_value);
+            let _ = tc_channel.write_reply(packet.message_id, &reply_value);
         }
 
         total += 1;
@@ -331,24 +327,24 @@ fn run_test(
             Status::Invalid => invalid += 1,
             Status::Interesting => {
                 interesting += 1;
-                // For now, stop after first interesting example
-                // Full implementation would continue and then shrink
+                interesting_replays.push(tc_generated_values.clone());
                 break;
             }
             Status::Overrun => {}
         }
     }
 
-    TestResult {
-        passed: interesting == 0,
-        test_cases: total,
-        valid_test_cases: valid,
-        invalid_test_cases: invalid,
-        interesting_test_cases: interesting,
-        seed,
-        error: None,
-        flaky: None,
-    }
+    (
+        TestResult {
+            passed: interesting == 0,
+            test_cases: total,
+            valid_test_cases: valid,
+            invalid_test_cases: invalid,
+            interesting_test_cases: interesting,
+            seed,
+        },
+        interesting_replays,
+    )
 }
 
 struct CollectionState {
@@ -360,21 +356,25 @@ struct CollectionState {
     force_stop: bool,
 }
 
+// --- Helpers ---
+
+fn s(key: &str) -> ciborium::Value {
+    ciborium::Value::Text(key.to_string())
+}
+
+fn int(n: usize) -> ciborium::Value {
+    ciborium::Value::Integer((n as i64).into())
+}
+
 fn cbor_map(entries: Vec<(&str, ciborium::Value)>) -> ciborium::Value {
     ciborium::Value::Map(
-        entries
-            .into_iter()
-            .map(|(k, v)| (ciborium::Value::Text(k.to_string()), v))
-            .collect(),
+        entries.into_iter().map(|(k, v)| (s(k), v)).collect(),
     )
 }
 
 fn cbor_get<'a>(value: &'a ciborium::Value, key: &str) -> Option<&'a ciborium::Value> {
     if let ciborium::Value::Map(entries) = value {
-        entries
-            .iter()
-            .find(|(k, _)| k == &ciborium::Value::Text(key.to_string()))
-            .map(|(_, v)| v)
+        entries.iter().find(|(k, _)| k == &s(key)).map(|(_, v)| v)
     } else {
         None
     }
@@ -410,13 +410,6 @@ fn cbor_get_usize(value: &ciborium::Value, key: &str) -> Option<usize> {
             let n: i128 = (*i).into();
             usize::try_from(n).ok()
         }
-        _ => None,
-    })
-}
-
-fn cbor_get_bytes<'a>(value: &'a ciborium::Value, key: &str) -> Option<&'a [u8]> {
-    cbor_get(value, key).and_then(|v| match v {
-        ciborium::Value::Bytes(b) => Some(b.as_slice()),
         _ => None,
     })
 }
