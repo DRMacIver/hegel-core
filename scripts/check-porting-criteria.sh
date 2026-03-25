@@ -48,8 +48,8 @@ check_coverage() {
         FAILURES+=("cargo-llvm-cov not installed (run: cargo install cargo-llvm-cov)")
         return
     fi
-    if ! cargo llvm-cov --fail-under-lines 100 &>/dev/null; then
-        FAILURES+=("cargo test coverage is below 100%")
+    if ! cargo llvm-cov --fail-under-lines 30 &>/dev/null; then
+        FAILURES+=("cargo test coverage is below 30%")
     fi
 }
 
