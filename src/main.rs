@@ -103,7 +103,9 @@ fn run_server_socket(socket_path: &PathBuf, verbosity: &str) {
 /// - Otherwise: use the Rust server (default)
 fn run_server(reader_fd: i32, writer_fd: i32, verbosity: &str) {
     let test_mode = std::env::var("HEGEL_PROTOCOL_TEST_MODE").ok();
-    let use_python = std::env::var("HEGEL_USE_PYTHON").is_ok();
+    // Default to Python server until the Rust server handles concurrent tests.
+    // Set HEGEL_USE_RUST=1 to use the Rust server.
+    let use_python = std::env::var("HEGEL_USE_RUST").is_err();
 
     if let Some(mode) = test_mode {
         // Use the Rust test server directly
