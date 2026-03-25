@@ -78,6 +78,7 @@ impl ConnectionInner {
 pub struct Connection {
     pub(super) inner: Arc<ConnectionInner>,
     handshake_done: bool,
+    control_rx: Option<crossbeam_channel::Receiver<Packet>>,
 }
 
 impl Connection {
@@ -92,12 +93,20 @@ impl Connection {
     ) -> Self {
         let debug = is_protocol_debug();
 
+        // Pre-register channel 0 (control channel) before starting the
+        // reader thread. Without this, the reader thread could receive the
+        // handshake packet before the control channel is registered and
+        // silently drop it.
+        let mut initial_channels = HashMap::new();
+        let (control_tx, control_rx) = crossbeam_channel::unbounded();
+        initial_channels.insert(0u32, control_tx);
+
         let inner = Arc::new(ConnectionInner {
             name,
             debug,
             running: AtomicBool::new(true),
             writer: Mutex::new(writer),
-            channel_senders: Mutex::new(HashMap::new()),
+            channel_senders: Mutex::new(initial_channels),
             next_channel_id: Mutex::new(1),
         });
 
@@ -113,6 +122,7 @@ impl Connection {
         Self {
             inner,
             handshake_done: false,
+            control_rx: Some(control_rx),
         }
     }
 
@@ -121,8 +131,19 @@ impl Connection {
     /// The first call creates and registers the channel. Subsequent calls
     /// will create a new channel handle that REPLACES the old sender, which
     /// is incorrect. Callers should store and reuse the returned channel.
-    pub fn control_channel(&self) -> Channel {
-        self.make_channel(0, Some("Control".to_string()))
+    pub fn control_channel(&mut self) -> Channel {
+        if let Some(rx) = self.control_rx.take() {
+            // Use the pre-registered receiver to avoid race with reader thread
+            let inner = Arc::new(ChannelInner::new(
+                0,
+                Arc::clone(&self.inner),
+                rx,
+                Some("Control".to_string()),
+            ));
+            Channel::new(inner)
+        } else {
+            self.make_channel(0, Some("Control".to_string()))
+        }
     }
 
     /// Perform the server-side handshake.

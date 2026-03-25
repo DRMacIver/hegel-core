@@ -56,8 +56,8 @@ impl PyConnection {
     }
 
     #[getter]
-    fn control_channel(&self) -> PyResult<PyChannel> {
-        let conn = self.inner.as_ref().ok_or(PyValueError::new_err("Connection closed"))?;
+    fn control_channel(&mut self) -> PyResult<PyChannel> {
+        let conn = self.inner.as_mut().ok_or(PyValueError::new_err("Connection closed"))?;
         let channel = conn.control_channel();
         Ok(PyChannel { inner: Some(channel) })
     }

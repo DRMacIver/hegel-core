@@ -12,6 +12,14 @@ use crate::engine::providers::HypothesisProvider;
 use crate::engine::schema::{generate_from_schema, SchemaError};
 use crate::engine::utils::calc_p_continue;
 use crate::protocol::channel::{Channel, ChannelError};
+
+fn debug_log(msg: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/hegel-rust-debug.log") {
+        use std::io::Write;
+        writeln!(f, "[server] {msg}").ok();
+        f.flush().ok();
+    }
+}
 use crate::protocol::connection::Connection;
 
 /// Run the full server on a connection.
@@ -23,19 +31,32 @@ pub fn run_server_on_connection(connection: &mut Connection) {
         .receive_handshake()
         .expect("Handshake failed");
 
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/hegel-rust-debug.log") {
+        use std::io::Write;
+        writeln!(f, "[rust-server] handshake done").ok();
+    }
+
     loop {
+        debug_log("waiting for control command");
         let packet = match control.read_request(None) {
             Ok(p) => p,
             Err(ChannelError::ConnectionClosed) | Err(ChannelError::Io(_)) => break,
-            Err(_) => break,
+            Err(e) => {
+                debug_log(&format!("control read error: {e}"));
+                break;
+            }
         };
 
         let message: ciborium::Value = match ciborium::from_reader(&packet.payload[..]) {
             Ok(v) => v,
-            Err(_) => break,
+            Err(e) => {
+                debug_log(&format!("cbor decode error: {e}"));
+                break;
+            }
         };
 
         let command = cbor_get_str(&message, "command").unwrap_or("");
+        debug_log(&format!("got command: {command}"));
         if command == "run_test" {
             let channel_id = cbor_get_u32(&message, "channel_id").expect("missing channel_id");
             let test_cases = cbor_get_usize(&message, "test_cases").unwrap_or(100);
@@ -123,7 +144,7 @@ fn result_to_cbor(r: &TestResult) -> ciborium::Value {
 
 /// Run a single test with the given parameters.
 fn run_test(
-    connection: &ConnectionHandle,
+    connection: &Connection,
     channel: &Channel,
     test_cases: usize,
     seed: u64,

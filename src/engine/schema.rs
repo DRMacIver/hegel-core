@@ -58,7 +58,10 @@ pub fn generate_from_schema(
             let min = map_get_i128(map, "min_value");
             let max = map_get_i128(map, "max_value");
             let v = provider.draw_integer(min, max);
-            Ok(ciborium::Value::Integer(ciborium::cbor!(v).unwrap().into_integer().unwrap()))
+            Ok(ciborium::Value::Integer(
+                ciborium::value::Integer::try_from(v as i64)
+                    .unwrap_or_else(|_| ciborium::value::Integer::try_from(v as i128).unwrap()),
+            ))
         }
 
         "float" => {
