@@ -55,3 +55,56 @@ impl fmt::Display for RequestError {
 }
 
 impl std::error::Error for RequestError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_protocol_error_display() {
+        let e = ProtocolError {
+            message: "bad handshake data".to_string(),
+        };
+        assert_eq!(format!("{e}"), "ProtocolError: bad handshake data");
+    }
+
+    #[test]
+    fn test_protocol_error_to_io_error() {
+        let e = ProtocolError {
+            message: "invalid frame".to_string(),
+        };
+        let io_err: std::io::Error = e.into();
+        assert_eq!(io_err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(io_err.to_string().contains("invalid frame"));
+    }
+
+    #[test]
+    fn test_connection_closed_error_display() {
+        let e = ConnectionClosedError {
+            message: "peer went away".to_string(),
+        };
+        assert_eq!(format!("{e}"), "ConnectionClosedError: peer went away");
+    }
+
+    #[test]
+    fn test_connection_closed_error_to_io_error() {
+        let e = ConnectionClosedError {
+            message: "remote shutdown".to_string(),
+        };
+        let io_err: std::io::Error = e.into();
+        assert_eq!(io_err.kind(), std::io::ErrorKind::ConnectionAborted);
+        assert!(io_err.to_string().contains("remote shutdown"));
+    }
+
+    #[test]
+    fn test_request_error_display() {
+        let e = RequestError {
+            message: "schema validation failed".to_string(),
+            error_type: "ValidationError".to_string(),
+        };
+        assert_eq!(
+            format!("{e}"),
+            "RequestError(ValidationError): schema validation failed"
+        );
+    }
+}

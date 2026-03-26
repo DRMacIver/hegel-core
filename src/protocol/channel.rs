@@ -387,3 +387,56 @@ pub enum HandleRequestError {
     /// Fatal error: sent as error reply and propagated.
     Fatal(ChannelError),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_channel_error_display_io() {
+        let e = ChannelError::Io(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "pipe broke",
+        ));
+        assert_eq!(format!("{e}"), "IO error: pipe broke");
+    }
+
+    #[test]
+    fn test_channel_error_display_request() {
+        let e = ChannelError::Request(RequestError {
+            message: "bad schema".to_string(),
+            error_type: "SchemaError".to_string(),
+        });
+        assert_eq!(format!("{e}"), "RequestError(SchemaError): bad schema");
+    }
+
+    #[test]
+    fn test_channel_error_display_already_consumed() {
+        let e = ChannelError::AlreadyConsumed;
+        assert_eq!(format!("{e}"), "PendingRequest already consumed");
+    }
+
+    #[test]
+    fn test_channel_error_display_connection_closed() {
+        let e = ChannelError::ConnectionClosed;
+        assert_eq!(format!("{e}"), "Connection closed");
+    }
+
+    #[test]
+    fn test_channel_error_display_timeout() {
+        let e = ChannelError::Timeout(Duration::from_millis(1500));
+        assert_eq!(format!("{e}"), "Timed out after 1.5s");
+    }
+
+    #[test]
+    fn test_channel_error_from_io_error() {
+        let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file missing");
+        let e: ChannelError = io_err.into();
+        match e {
+            ChannelError::Io(inner) => {
+                assert_eq!(inner.kind(), std::io::ErrorKind::NotFound);
+            }
+            _ => panic!("expected ChannelError::Io"),
+        }
+    }
+}

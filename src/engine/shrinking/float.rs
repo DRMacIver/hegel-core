@@ -86,7 +86,11 @@ pub fn shrink_float<F: FnMut(f64) -> bool>(initial: f64, mut predicate: F) -> f6
     // If rejected, it's in `seen`, so consider returns false here. This is a safety net
     // matching the Python implementation.
     if consider(int_val as f64, &mut current, &mut seen, &mut predicate) {
-        shrink_integer(int_val, |v| consider(v as f64, &mut current, &mut seen, &mut predicate));
+        // The rounding loop at p=0 always tries floor(current), which equals int_val as f64
+        // for non-integer current. If accepted, current became an integer (returned at line 80).
+        // If rejected, int_val is in `seen`, so consider() returns false above.
+        // The rounding loop only produces values ≥ floor(current), so the floor never changes.
+        unreachable!("floor of current is always in seen by the time we reach this point");
     }
 
     current

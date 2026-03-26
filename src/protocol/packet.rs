@@ -284,6 +284,76 @@ mod tests {
     }
 
     #[test]
+    fn test_invalid_terminator() {
+        // Build a valid header + payload, but replace the terminator byte
+        let packet = Packet {
+            channel_id: 3,
+            message_id: 7,
+            is_reply: false,
+            payload: b"test-payload".to_vec(),
+        };
+        let mut buf = Vec::new();
+        write_packet(&mut buf, &packet).unwrap();
+        // The last byte is the terminator (0x0A). Replace it with 0xFF.
+        let last = buf.len() - 1;
+        buf[last] = 0xFF;
+
+        let result = read_packet(&mut &buf[..]);
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            err.to_string().contains("Invalid terminator"),
+            "expected 'Invalid terminator' error, got: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_checksum_mismatch() {
+        // Build a valid packet, then corrupt a payload byte
+        let packet = Packet {
+            channel_id: 5,
+            message_id: 11,
+            is_reply: false,
+            payload: b"original-data".to_vec(),
+        };
+        let mut buf = Vec::new();
+        write_packet(&mut buf, &packet).unwrap();
+        // Corrupt a byte in the payload area (after the 20-byte header)
+        buf[PACKET_HEADER_SIZE] ^= 0x42;
+
+        let result = read_packet(&mut &buf[..]);
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            err.to_string().contains("Checksum mismatch"),
+            "expected 'Checksum mismatch' error, got: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_read_exact_non_eof_error_passthrough() {
+        // A reader that returns a non-EOF error (e.g. PermissionDenied)
+        // should pass through as-is (line 76), not be converted to ConnectionClosedError.
+        struct FailReader;
+        impl Read for FailReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "simulated permission error",
+                ))
+            }
+        }
+
+        let mut reader = FailReader;
+        let result = read_packet(&mut reader);
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("simulated permission error"));
+    }
+
+    #[test]
     fn test_multiple_packets() {
         let (mut writer, mut reader) = UnixStream::pair().unwrap();
 
