@@ -292,62 +292,68 @@ async def _drain_query(prompt, options, role_tag):
     cost = 0.0
     status = "success"
 
-    async for msg in query(prompt=prompt, options=options):
-        if isinstance(msg, SystemMessage):
-            pass
+    try:
+        async for msg in query(prompt=prompt, options=options):
+            if isinstance(msg, SystemMessage):
+                pass
 
-        elif isinstance(msg, UserMessage):
-            if isinstance(msg.content, str) and msg.content:
-                print(f"  [{role_tag}] USER: {msg.content[:300]}", flush=True)
+            elif isinstance(msg, UserMessage):
+                if isinstance(msg.content, str) and msg.content:
+                    print(f"  [{role_tag}] USER: {msg.content[:300]}", flush=True)
 
-        elif isinstance(msg, AssistantMessage):
-            for block in msg.content:
-                if isinstance(block, TextBlock):
-                    text_parts.append(block.text)
-                    for line in block.text.split("\n"):
-                        print(f"  [{role_tag}] {line}", flush=True)
+            elif isinstance(msg, AssistantMessage):
+                for block in msg.content:
+                    if isinstance(block, TextBlock):
+                        text_parts.append(block.text)
+                        for line in block.text.split("\n"):
+                            print(f"  [{role_tag}] {line}", flush=True)
 
-                elif isinstance(block, ToolUseBlock):
-                    formatted = _format_tool_input(block.name, block.input)
-                    print(
-                        f"  [{role_tag}] TOOL {block.name}: {formatted}",
-                        flush=True,
-                    )
-
-                elif isinstance(block, ToolResultBlock):
-                    raw = block.content
-                    if raw is None:
-                        text = "(no output)"
-                    elif isinstance(raw, str):
-                        text = raw
-                    elif isinstance(raw, list):
-                        parts = []
-                        for item in raw:
-                            if isinstance(item, dict) and "text" in item:
-                                parts.append(item["text"])
-                            else:
-                                parts.append(str(item))
-                        text = "\n".join(parts)
-                    else:
-                        text = str(raw)
-
-                    text = _truncate_output(text)
-                    if block.is_error:
+                    elif isinstance(block, ToolUseBlock):
+                        formatted = _format_tool_input(block.name, block.input)
                         print(
-                            f"  [{role_tag}] TOOL ERROR: {text[:200]}",
+                            f"  [{role_tag}] TOOL {block.name}: {formatted}",
                             flush=True,
                         )
-                    else:
-                        for line in text.split("\n"):
-                            print(f"  [{role_tag}]   > {line}", flush=True)
 
-        elif isinstance(msg, ResultMessage):
-            session_id = msg.session_id
-            cost = msg.total_cost_usd or 0.0
-            if msg.result:
-                text_parts.append(msg.result)
-            if msg.stop_reason and "max_turns" in str(msg.stop_reason):
-                status = "max_turns"
+                    elif isinstance(block, ToolResultBlock):
+                        raw = block.content
+                        if raw is None:
+                            text = "(no output)"
+                        elif isinstance(raw, str):
+                            text = raw
+                        elif isinstance(raw, list):
+                            parts = []
+                            for item in raw:
+                                if isinstance(item, dict) and "text" in item:
+                                    parts.append(item["text"])
+                                else:
+                                    parts.append(str(item))
+                            text = "\n".join(parts)
+                        else:
+                            text = str(raw)
+
+                        text = _truncate_output(text)
+                        if block.is_error:
+                            print(
+                                f"  [{role_tag}] TOOL ERROR: {text[:200]}",
+                                flush=True,
+                            )
+                        else:
+                            for line in text.split("\n"):
+                                print(f"  [{role_tag}]   > {line}", flush=True)
+
+            elif isinstance(msg, ResultMessage):
+                session_id = msg.session_id
+                cost = msg.total_cost_usd or 0.0
+                if msg.result:
+                    text_parts.append(msg.result)
+                if msg.stop_reason and "max_turns" in str(msg.stop_reason):
+                    status = "max_turns"
+    except Exception as e:
+        # The underlying process may have been killed (e.g., by timeout
+        # cancellation). Return whatever we collected so far.
+        log(role_tag, f"Stream interrupted: {e}")
+        status = "error"
 
     return "".join(text_parts), session_id, cost, status
 
@@ -380,8 +386,15 @@ async def run_agent(
             _drain_query(prompt, opts, role_tag),
             timeout=TIMEOUT_SECONDS,
         )
-    except asyncio.TimeoutError:
-        log(role_tag, "TIMEOUT (>15 min). Sending nudge...")
+    except (asyncio.TimeoutError, Exception) as e:
+        is_timeout = isinstance(e, asyncio.TimeoutError)
+        if is_timeout:
+            log(role_tag, "TIMEOUT (>15 min). Sending nudge...")
+        else:
+            log(role_tag, f"Agent error: {e}. Sending nudge...")
+
+        # The timed-out/crashed query killed the underlying process.
+        # Start a fresh session with the nudge message.
         try:
             text, session_id, cost, status = await asyncio.wait_for(
                 _drain_query(
@@ -398,8 +411,8 @@ async def run_agent(
                 timeout=TIMEOUT_GRACE,
             )
             status = "timeout_recovered"
-        except asyncio.TimeoutError:
-            log(role_tag, "HARD TIMEOUT. Aborting.")
+        except Exception as nudge_err:
+            log(role_tag, f"Nudge also failed: {nudge_err}. Aborting.")
             return AgentResult(
                 status="timeout",
                 text="",
