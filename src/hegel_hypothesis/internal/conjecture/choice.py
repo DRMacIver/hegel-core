@@ -285,23 +285,26 @@ def collection_value(
     return vals
 
 
-def zigzag_index(value: int, *, shrink_towards: int) -> int:
-    # value | 0  1 -1  2 -2  3 -3  4
-    # index | 0  1  2  3  4  5  6  7
-    index = 2 * abs(shrink_towards - value)
-    if value > shrink_towards:
-        index -= 1
-    return index
+try:
+    from hegel_core_rs import zigzag_index, zigzag_value
+except ImportError:
 
+    def zigzag_index(value: int, *, shrink_towards: int) -> int:
+        # value | 0  1 -1  2 -2  3 -3  4
+        # index | 0  1  2  3  4  5  6  7
+        index = 2 * abs(shrink_towards - value)
+        if value > shrink_towards:
+            index -= 1
+        return index
 
-def zigzag_value(index: int, *, shrink_towards: int) -> int:
-    assert index >= 0
-    # count how many "steps" away from shrink_towards we are.
-    n = (index + 1) // 2
-    # now check if we're stepping up or down from shrink_towards.
-    if (index % 2) == 0:
-        n *= -1
-    return shrink_towards + n
+    def zigzag_value(index: int, *, shrink_towards: int) -> int:
+        assert index >= 0
+        # count how many "steps" away from shrink_towards we are.
+        n = (index + 1) // 2
+        # now check if we're stepping up or down from shrink_towards.
+        if (index % 2) == 0:
+            n *= -1
+        return shrink_towards + n
 
 
 def choice_to_index(choice: ChoiceT, constraints: ChoiceConstraintsT) -> int:

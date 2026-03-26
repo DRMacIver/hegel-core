@@ -10,6 +10,7 @@ pub mod providers;
 pub mod runner;
 pub mod schema;
 pub mod shrinker;
+pub mod py_choice;
 pub mod py_database;
 pub mod py_floats;
 pub mod py_intervalsets;

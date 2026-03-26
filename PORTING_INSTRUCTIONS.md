@@ -88,6 +88,7 @@ method at a time if needed.
 - `calc_label_from_name`, `combine_labels`, `_calc_p_continue` — `hegel_hypothesis.internal.conjecture.utils`
 - `DirectoryBasedExampleDatabase` — `hegel.server` (database import)
 - `bits_to_bytes` — `hegel_hypothesis.internal.conjecture.junkdrawer`
+- `zigzag_index`, `zigzag_value` — `hegel_hypothesis.internal.conjecture.choice`
 
 ### Rust engine modules (library code with unit tests):
 - `engine/floats` — IEEE 754, lex encoding (12 tests)
