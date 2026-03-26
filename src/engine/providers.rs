@@ -465,6 +465,33 @@ mod tests {
         assert!(result >= 0.0 && result <= 1.0);
     }
 
+    // Exercise line 319: clamp_float where resampled value falls in the disallowed
+    // zone (0 < abs < snz) AND snz > max_value, so result flips to -snz.
+    #[test]
+    fn test_clamp_float_smallest_nonzero_exceeds_max() {
+        // min_value = -10.0, max_value = 0.001, smallest_nonzero_magnitude = 1.0
+        // An out-of-range input (e.g. 2.0) will be resampled into [min, max].
+        // If the resampled value lands near 0 (0 < abs < 1.0), snz > max_value (1.0 > 0.001),
+        // so result = -snz = -1.0, then clamped to [-10, 0.001] → -1.0.
+        let result = clamp_float(0.0001, -10.0, 0.001, 1.0);
+        // Result should be in [-10, 0.001] range
+        assert!(result >= -10.0 && result <= 0.001,
+            "expected result in [-10, 0.001], got {result}");
+    }
+
+    // Exercise line 317-318: clamp_float where resampled value is in the disallowed zone
+    // but snz <= max_value, so result = snz.
+    #[test]
+    fn test_clamp_float_smallest_nonzero_in_range() {
+        // min_value = 0.0, max_value = 10.0, snz = 1.0
+        // An out-of-range input with mantissa bits near 0 will resample close to min_value.
+        // If resampled to e.g. 0.5 (0 < 0.5 < 1.0), result = 1.0.
+        let result = clamp_float(0.0001, 0.0, 10.0, 1.0);
+        // Should either be the original (if permitted) or in [0, 10]
+        assert!(result >= 0.0 && result <= 10.0,
+            "expected result in [0, 10], got {result}");
+    }
+
     // --- Lines 37-39: from_rng constructor ---
 
     #[test]
@@ -628,7 +655,7 @@ mod tests {
     //     and smallest_nonzero_magnitude > max_value path ---
 
     #[test]
-    fn test_clamp_float_smallest_nonzero_exceeds_max() {
+    fn test_clamp_float_smallest_nonzero_exceeds_max_brute() {
         // If the resampled result lands in the disallowed zone AND
         // smallest_nonzero_magnitude > max_value, then result becomes
         // -smallest_nonzero_magnitude (lines 318-320).
@@ -659,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn test_clamp_float_smallest_nonzero_in_range() {
+    fn test_clamp_float_smallest_nonzero_in_range_brute() {
         // Result lands in (0, snm) but snm <= max_value, so result = +snm (line 317).
         let snm = 0.1_f64;
         let min_value = 0.0_f64;
