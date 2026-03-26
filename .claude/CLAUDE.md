@@ -4,7 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Hegel is a universal property-based testing protocol. A Python server (powered by Hypothesis) communicates with language-specific client libraries via Unix sockets. This repository contains the Python core server.
+Hegel is a universal property-based testing protocol. A Python server (powered by Hypothesis) communicates with language-specific client libraries via Unix sockets. This repository contains the core server.
+
+## Active work: Porting from Python to Rust
+
+**Read `PORTING_INSTRUCTIONS.md` before making any changes.** The server
+is being incrementally ported from Python to Rust. The Rust binary is
+the entry point and delegates to the Python server via PyO3. Individual
+Python functions/classes are being replaced with Rust implementations
+exposed via PyO3 bindings. The system must be a complete, working
+hegel-core at every commit — no feature flags, no incomplete parallel
+implementations, no skipped features.
 
 ## Build & Test Commands
 

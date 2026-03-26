@@ -1,4 +1,5 @@
 use std::io::{Read, Write};
+use std::os::fd::FromRawFd;
 use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
 
@@ -98,17 +99,13 @@ fn run_server_socket(socket_path: &PathBuf, verbosity: &str) {
 
 /// Main dispatch.
 ///
-/// - HEGEL_PROTOCOL_TEST_MODE: use the Rust test server
-/// - HEGEL_USE_PYTHON=1: use the Python server via PyO3
-/// - Otherwise: use the Rust server (default)
+/// HEGEL_PROTOCOL_TEST_MODE activates the Rust test server for error
+/// simulation. Otherwise, the full Python server runs via PyO3.
 fn run_server(reader_fd: i32, writer_fd: i32, verbosity: &str) {
     let test_mode = std::env::var("HEGEL_PROTOCOL_TEST_MODE").ok();
-    // Default to Python server until the Rust server handles concurrent tests.
-    // Set HEGEL_USE_RUST=1 to use the Rust server.
-    let use_python = std::env::var("HEGEL_USE_RUST").is_err();
 
     if let Some(mode) = test_mode {
-        // Use the Rust test server directly
+        // Use the Rust test server for protocol error simulation
         let reader: Box<dyn Read + Send> =
             Box::new(unsafe { std::fs::File::from_raw_fd(reader_fd) });
         let writer: Box<dyn Write + Send> =
@@ -120,26 +117,13 @@ fn run_server(reader_fd: i32, writer_fd: i32, verbosity: &str) {
             Some("Server".to_string()),
         );
         hegel_core::test_server::run_test_server(&mut connection, &mode);
-    } else if use_python {
-        // Bridge to Python for the full server (fallback)
-        run_with_python(reader_fd, writer_fd, verbosity);
     } else {
-        // Use the Rust server
-        let reader: Box<dyn Read + Send> =
-            Box::new(unsafe { std::fs::File::from_raw_fd(reader_fd) });
-        let writer: Box<dyn Write + Send> =
-            Box::new(unsafe { std::fs::File::from_raw_fd(writer_fd) });
-
-        let mut connection = hegel_core::protocol::connection::Connection::new(
-            reader,
-            writer,
-            Some("Server".to_string()),
-        );
-        hegel_core::server::run_server_on_connection(&mut connection);
+        // Run the full server via Python/PyO3
+        run_with_python(reader_fd, writer_fd, verbosity);
     }
 }
 
-/// Bridge to the Python server via PyO3.
+/// Run the full server via PyO3.
 fn run_with_python(reader_fd: i32, writer_fd: i32, verbosity: &str) {
     Python::attach(|py| {
         run_python_server(py, reader_fd, writer_fd, verbosity).unwrap_or_else(|e| {
@@ -253,5 +237,3 @@ fn find_python_src_dir() -> String {
     }
     "src".to_string()
 }
-
-use std::os::fd::FromRawFd;
