@@ -170,8 +170,21 @@ a Rust test; a pytest is acceptable if Rust can't catch it), then fix the
 underlying issue. This ensures the error class is caught going forward.
 
 Rust test coverage must be 100% for non-binding code. Run:
-  cargo llvm-cov --lib --ignore-filename-regex 'py_.*\\.rs'
-If any lines are uncovered, add tests.
+  python3 scripts/check-rust-coverage.py
+This will show you exactly which lines are uncovered and classify them.
+Only "genuine" uncovered lines need tests — structural syntax (closing
+braces) and unreachable!() placeholders are allowed.
+
+When fixing coverage gaps:
+- Coverage gaps often reveal design issues. Consider restructuring code
+  to be more testable rather than just wrapping it in a test.
+- Use distinctive test data (e.g., 42 not 1, "test-value" not "x") so
+  tests are clearly separate from production values.
+- Name tests descriptively — explain what behavior they verify, not just
+  what function they call.
+- If code is genuinely unreachable, mark it with unreachable!() so the
+  coverage checker classifies it as allowed.
+- Do NOT suppress coverage or add meaningless tests just to hit numbers.
 
 Do NOT delete Python code until Rust passes all the same tests.
 Do NOT take shortcuts with the shrinker.
@@ -189,7 +202,8 @@ Check all of the following:
 - Does the diff match what the plan asked for? No more, no less.
 - Are there any shortcuts (e.g., skipped error handling, missing edge cases)?
 - Is the PyO3 binding pattern correct (try/except in Python, registered in pymodule.rs)?
-- Are Rust unit tests thorough? Is coverage 100% for non-binding code?
+- Are Rust unit tests thorough? Run `python3 scripts/check-rust-coverage.py`
+  to check — it classifies gaps and tells you exactly what's uncovered.
 - Was PORTING_INSTRUCTIONS.md updated?
 - Run the test suites yourself to verify they pass.
 
@@ -500,17 +514,18 @@ async def run_tests(full: bool = False) -> tuple[bool, str]:
 
 
 async def check_coverage() -> tuple[bool, str]:
+    """Run the smart coverage checker that classifies gaps."""
     rc, out, err = await run_command(
-        [
-            "cargo", "llvm-cov", "--lib",
-            "--ignore-filename-regex", r"py_.*\.rs",
-            "--fail-under-lines", "100",
-        ],
+        ["python3", str(PROJECT_DIR / "scripts" / "check-rust-coverage.py")],
         timeout=300,
     )
-    if rc != 0:
-        return False, f"Coverage below 100%:\n{out}\n{err}"
-    return True, ""
+    if rc == 0:
+        return True, ""
+    if rc == 1:
+        # Genuine uncovered lines found — return the detailed report
+        return False, out
+    # rc == 2 or other — tooling failure
+    return False, f"Coverage check failed:\n{out}\n{err}"
 
 
 async def check_git_clean() -> tuple[bool, str]:
