@@ -88,6 +88,49 @@ pub struct ChoiceNode {
     pub index: Option<usize>,
 }
 
+// ===== Size/index conversions for collection indexing =====
+
+/// Compute the index corresponding to a collection of the given size.
+/// This is the closed form of a geometric series: sum of alphabet_size^i for i in 0..size.
+pub fn size_to_index(size: u64, alphabet_size: u64) -> u128 {
+    if alphabet_size == 0 {
+        assert!(size == 0, "size must be 0 when alphabet_size is 0");
+        return 0;
+    }
+    if alphabet_size == 1 {
+        return size as u128;
+    }
+    // (alphabet_size^size - 1) / (alphabet_size - 1)
+    // Use u128 to avoid overflow for reasonable sizes
+    let base = alphabet_size as u128;
+    let power = base.pow(size as u32);
+    (power - 1) / (base - 1)
+}
+
+/// Inverse of size_to_index: given an index, find the collection size.
+pub fn index_to_size(index: u128, alphabet_size: u64) -> u64 {
+    if alphabet_size == 0 {
+        return 0;
+    }
+    if alphabet_size == 1 {
+        return index as u64;
+    }
+    let base = alphabet_size as u128;
+    let total = index * (base - 1) + 1;
+    let size = (total as f64).log(alphabet_size as f64);
+    // If close to a boundary, use integer-only logarithm for precision
+    if 0.0 < size.ceil() - size && size.ceil() - size < 1e-7 {
+        let mut t = total;
+        let mut s: u64 = 0;
+        while t >= base {
+            t /= base;
+            s += 1;
+        }
+        return s;
+    }
+    size.floor() as u64
+}
+
 // ===== Zigzag encoding for integers =====
 // Maps integers to non-negative indices centered around shrink_towards:
 // value: [a, a+1, a-1, a+2, a-2, ...]
@@ -654,5 +697,88 @@ mod tests {
         ));
         // Float: -0.0 != 0.0
         assert!(!choice_equal(&ChoiceValue::Float(0.0), &ChoiceValue::Float(-0.0)));
+    }
+
+    // --- size_to_index / index_to_size ---
+
+    #[test]
+    fn test_size_to_index_alphabet_zero() {
+        assert_eq!(size_to_index(0, 0), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "size must be 0 when alphabet_size is 0")]
+    fn test_size_to_index_alphabet_zero_nonzero_size_panics() {
+        size_to_index(3, 0);
+    }
+
+    #[test]
+    fn test_size_to_index_alphabet_one() {
+        assert_eq!(size_to_index(0, 1), 0);
+        assert_eq!(size_to_index(5, 1), 5);
+        assert_eq!(size_to_index(100, 1), 100);
+    }
+
+    #[test]
+    fn test_size_to_index_alphabet_two() {
+        // alphabet=2: (2^size - 1) / 1 = 2^size - 1
+        assert_eq!(size_to_index(0, 2), 0);
+        assert_eq!(size_to_index(1, 2), 1);
+        assert_eq!(size_to_index(2, 2), 3);  // 1 + 2
+        assert_eq!(size_to_index(3, 2), 7);  // 1 + 2 + 4
+        assert_eq!(size_to_index(8, 2), 255); // 2^8 - 1
+    }
+
+    #[test]
+    fn test_size_to_index_alphabet_256() {
+        // alphabet=256 (bytes): (256^size - 1) / 255
+        assert_eq!(size_to_index(0, 256), 0);
+        assert_eq!(size_to_index(1, 256), 1);
+        assert_eq!(size_to_index(2, 256), 257); // 1 + 256
+    }
+
+    #[test]
+    fn test_size_to_index_alphabet_ten() {
+        // alphabet=10: (10^size - 1) / 9
+        assert_eq!(size_to_index(0, 10), 0);
+        assert_eq!(size_to_index(1, 10), 1);   // (10 - 1) / 9 = 1
+        assert_eq!(size_to_index(2, 10), 11);  // (100 - 1) / 9 = 11
+        assert_eq!(size_to_index(3, 10), 111); // (1000 - 1) / 9 = 111
+    }
+
+    #[test]
+    fn test_index_to_size_roundtrip() {
+        for alphabet_size in [1, 2, 3, 10, 26, 256] {
+            for size in 0..10 {
+                let index = size_to_index(size, alphabet_size);
+                let recovered = index_to_size(index, alphabet_size);
+                assert_eq!(recovered, size, "roundtrip failed for size={size}, alphabet={alphabet_size}, index={index}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_index_to_size_alphabet_zero() {
+        assert_eq!(index_to_size(0, 0), 0);
+        assert_eq!(index_to_size(5, 0), 0);
+    }
+
+    #[test]
+    fn test_index_to_size_alphabet_one() {
+        assert_eq!(index_to_size(0, 1), 0);
+        assert_eq!(index_to_size(5, 1), 5);
+        assert_eq!(index_to_size(100, 1), 100);
+    }
+
+    #[test]
+    fn test_index_to_size_mid_range_indices() {
+        // Test with indices that fall between size boundaries
+        // For alphabet=2: size_to_index gives 0, 1, 3, 7, 15, ...
+        // Index 2 should map to size 1 (since 1 <= 2 < 3)
+        assert_eq!(index_to_size(2, 2), 1);
+        // Index 5 should map to size 2 (since 3 <= 5 < 7)
+        assert_eq!(index_to_size(5, 2), 2);
+        // Index 10 should map to size 3 (since 7 <= 10 < 15)
+        assert_eq!(index_to_size(10, 2), 3);
     }
 }

@@ -89,6 +89,7 @@ method at a time if needed.
 - `DirectoryBasedExampleDatabase` — `hegel.server` (database import)
 - `bits_to_bytes`, `find_integer`, `binary_search` — `hegel_hypothesis.internal.conjecture.junkdrawer`
 - `zigzag_index`, `zigzag_value` — `hegel_hypothesis.internal.conjecture.choice`
+- `_size_to_index`, `_index_to_size` — `hegel_hypothesis.internal.conjecture.choice`
 
 ### Rust engine modules (library code with unit tests):
 - `engine/floats` — IEEE 754, lex encoding (12 tests)

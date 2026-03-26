@@ -177,7 +177,7 @@ class ChoiceNode:
         return f"{self.type} {self.value!r}{forced_marker} {self.constraints!r}"
 
 
-def _size_to_index(size: int, *, alphabet_size: int) -> int:
+def _size_to_index_python(size: int, *, alphabet_size: int) -> int:
     # this is the closed form of this geometric series:
     # for i in range(size):
     #     index += alphabet_size**i
@@ -191,7 +191,7 @@ def _size_to_index(size: int, *, alphabet_size: int) -> int:
     return cast(int, v)
 
 
-def _index_to_size(index: int, alphabet_size: int) -> int:
+def _index_to_size_python(index: int, alphabet_size: int) -> int:
     if alphabet_size == 0:
         return 0
     elif alphabet_size == 1:
@@ -218,6 +218,13 @@ def _index_to_size(index: int, alphabet_size: int) -> int:
             s += 1
         return s
     return math.floor(size)
+
+
+try:
+    from hegel_core_rs import _size_to_index, _index_to_size
+except ImportError:
+    _size_to_index = _size_to_index_python
+    _index_to_size = _index_to_size_python
 
 
 def collection_index(
