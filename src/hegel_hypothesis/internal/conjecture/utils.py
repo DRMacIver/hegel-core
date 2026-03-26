@@ -30,10 +30,23 @@ if TYPE_CHECKING:
 
 LABEL_MASK = 2**64 - 1
 
+try:
+    from hegel_core_rs import (
+        calc_label_from_name,
+        combine_labels,
+    )
+except ImportError:
 
-def calc_label_from_name(name: str) -> int:
-    hashed = hashlib.sha384(name.encode()).digest()
-    return int_from_bytes(hashed[:8])
+    def calc_label_from_name(name: str) -> int:
+        hashed = hashlib.sha384(name.encode()).digest()
+        return int_from_bytes(hashed[:8])
+
+    def combine_labels(*labels: int) -> int:
+        label = 0
+        for l in labels:
+            label = (label << 1) & LABEL_MASK
+            label ^= l
+        return label
 
 
 def calc_label_from_callable(f: Callable) -> int:
@@ -56,14 +69,6 @@ def calc_label_from_cls(cls: type) -> int:
 
 def calc_label_from_hash(obj: object) -> int:
     return calc_label_from_name(str(hash(obj)))
-
-
-def combine_labels(*labels: int) -> int:
-    label = 0
-    for l in labels:
-        label = (label << 1) & LABEL_MASK
-        label ^= l
-    return label
 
 
 SAMPLE_IN_SAMPLER_LABEL = calc_label_from_name("a sample() in Sampler")
