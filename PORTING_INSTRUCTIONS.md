@@ -84,7 +84,7 @@ method at a time if needed.
 ### Python modules with Rust replacements (via PyO3 try/except):
 - `IntervalSet` — `hegel_hypothesis.internal.intervalsets`
 - `float_to_lex`, `lex_to_float` — `hegel_hypothesis.internal.conjecture.floats`
-- `sign_aware_lte`, `clamp`, `is_negative`, `next_up`, `next_down` — `hegel_hypothesis.internal.floats`
+- `sign_aware_lte`, `clamp`, `is_negative`, `next_up`, `next_down`, `float_to_int`, `int_to_float` — `hegel_hypothesis.internal.floats`
 - `calc_label_from_name`, `combine_labels`, `_calc_p_continue` — `hegel_hypothesis.internal.conjecture.utils`
 - `DirectoryBasedExampleDatabase` — `hegel.server` (database import)
 - `bits_to_bytes`, `find_integer`, `binary_search` — `hegel_hypothesis.internal.conjecture.junkdrawer`

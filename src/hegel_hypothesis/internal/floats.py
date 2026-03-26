@@ -78,16 +78,34 @@ def count_between_floats(x: float, y: float, width: int = 64) -> int:
         return float_to_int(y, width) - float_to_int(x, width) + 1
 
 
-def float_to_int(value: float, width: int = 64) -> int:
-    fmt_int, fmt_flt = STRUCT_FORMATS[width]
-    x = reinterpret_bits(value, fmt_flt, fmt_int)
-    assert isinstance(x, int)
-    return x
+try:
+    from hegel_core_rs import float_to_int as _float_to_int_rust, int_to_float as _int_to_float_rust
 
+    def float_to_int(value: float, width: int = 64) -> int:
+        if width == 64:
+            return _float_to_int_rust(value)
+        fmt_int, fmt_flt = STRUCT_FORMATS[width]
+        x = reinterpret_bits(value, fmt_flt, fmt_int)
+        assert isinstance(x, int)
+        return x
 
-def int_to_float(value: int, width: int = 64) -> float:
-    fmt_int, fmt_flt = STRUCT_FORMATS[width]
-    return reinterpret_bits(value, fmt_int, fmt_flt)
+    def int_to_float(value: int, width: int = 64) -> float:
+        if width == 64:
+            return _int_to_float_rust(value)
+        fmt_int, fmt_flt = STRUCT_FORMATS[width]
+        return reinterpret_bits(value, fmt_int, fmt_flt)
+
+except ImportError:
+
+    def float_to_int(value: float, width: int = 64) -> int:
+        fmt_int, fmt_flt = STRUCT_FORMATS[width]
+        x = reinterpret_bits(value, fmt_flt, fmt_int)
+        assert isinstance(x, int)
+        return x
+
+    def int_to_float(value: int, width: int = 64) -> float:
+        fmt_int, fmt_flt = STRUCT_FORMATS[width]
+        return reinterpret_bits(value, fmt_int, fmt_flt)
 
 
 def _next_up_python(value: float, width: int = 64) -> float:

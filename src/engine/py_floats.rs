@@ -51,6 +51,18 @@ fn next_down(value: f64) -> f64 {
     floats::next_down(value)
 }
 
+/// Reinterpret the bits of a f64 as a u64.
+#[pyfunction]
+fn float_to_int(value: f64) -> u64 {
+    floats::float_to_int(value)
+}
+
+/// Reinterpret the bits of a u64 as a f64.
+#[pyfunction]
+fn int_to_float(value: u64) -> f64 {
+    floats::int_to_float(value)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(float_to_lex, m)?)?;
     m.add_function(wrap_pyfunction!(lex_to_float, m)?)?;
@@ -59,5 +71,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_negative, m)?)?;
     m.add_function(wrap_pyfunction!(next_up, m)?)?;
     m.add_function(wrap_pyfunction!(next_down, m)?)?;
+    m.add_function(wrap_pyfunction!(float_to_int, m)?)?;
+    m.add_function(wrap_pyfunction!(int_to_float, m)?)?;
     Ok(())
 }
