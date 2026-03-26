@@ -160,7 +160,6 @@ impl ConjectureRunner {
 
             // Simple shrinking: try each choice with simpler values
             // The full shrinker has many more passes, but this covers the basics.
-            let origin = example.interesting_origin.clone();
 
             // Try reducing each choice to 0
             for i in 0..shrinker.shrink_target.nodes.len() {
