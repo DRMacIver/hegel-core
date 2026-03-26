@@ -156,15 +156,11 @@ impl ConjectureRunner {
         // For each interesting example, try to shrink it
         let examples: Vec<_> = self.interesting_examples.values().cloned().collect();
         for example in examples {
-            let mut shrinker = Shrinker::new(example.clone());
+            let shrinker = Shrinker::new(example.clone());
 
             // Simple shrinking: try each choice with simpler values
             // The full shrinker has many more passes, but this covers the basics.
             let origin = example.interesting_origin.clone();
-
-            // Run shrink passes via the test function
-            let test_fn = &mut self.test_function;
-            let call_count = &mut self.call_count;
 
             // Try reducing each choice to 0
             for i in 0..shrinker.shrink_target.nodes.len() {
@@ -182,11 +178,8 @@ impl ConjectureRunner {
                         ..candidate[i].clone()
                     };
 
-                    let choices: Vec<ChoiceValue> =
-                        candidate.iter().map(|n| n.value.clone()).collect();
-                    let mut data = ConjectureData::new(BUFFER_SIZE);
-                    // We can't easily call the test function here without the full
-                    // infrastructure. This is a placeholder.
+                    // TODO: Call the test function with the candidate choices.
+                    // We can't easily call it here without the full infrastructure.
                 }
             }
 

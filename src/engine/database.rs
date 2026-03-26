@@ -5,7 +5,6 @@
 
 use sha2::{Digest, Sha384};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 /// Compute the SHA-384 hash of data, returning the hex string.

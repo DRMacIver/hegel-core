@@ -40,3 +40,4 @@ target/
 Cargo.lock
 .hegel-rust-tests/
 .porting-stop-state
+lcov.info

@@ -130,7 +130,7 @@ impl IntervalSet {
 
         let mut result = vec![all[0]];
         for &(u, v) in &all[1..] {
-            let (a, b) = result.last_mut().unwrap();
+            let (_, b) = result.last_mut().unwrap();
             if u <= *b + 1 {
                 *b = v.max(*b);
             } else {

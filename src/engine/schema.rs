@@ -3,8 +3,6 @@
 //! Maps protocol schema descriptions (like {"type": "integer", "min_value": 0})
 //! to generated values using the provider's draw methods.
 
-use std::collections::HashMap;
-
 use crate::engine::intervalsets::IntervalSet;
 use crate::engine::providers::HypothesisProvider;
 

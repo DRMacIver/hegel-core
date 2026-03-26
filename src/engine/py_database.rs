@@ -92,7 +92,7 @@ class DirectoryBasedExampleDatabase(_ExampleDatabase):
     let globals = py
         .import("__main__")?
         .getattr("__dict__")?
-        .downcast_into::<pyo3::types::PyDict>()?;
+        .cast_into::<pyo3::types::PyDict>()?;
     py.run(code, Some(&globals), None)?;
     let cls = globals
         .get_item("DirectoryBasedExampleDatabase")?

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use rand::prelude::*;
 use rand::rngs::StdRng;
 
-use crate::engine::data::{ConjectureResult, InterestingOrigin, Status};
+use crate::engine::data::{ConjectureResult, Status};
 
 /// Sentinel score meaning "no score observed for this target".
 pub const NO_SCORE: f64 = f64::NEG_INFINITY;
@@ -196,7 +196,7 @@ impl ParetoFront {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::data::Spans;
+    use crate::engine::data::{InterestingOrigin, Spans};
     use std::collections::HashMap;
 
     fn make_result(status: Status, nodes_len: usize) -> ConjectureResult {

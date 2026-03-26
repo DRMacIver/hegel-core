@@ -13,7 +13,6 @@ use pyo3::types::{PyBytes, PyDict, PyModule};
 
 use crate::protocol::channel::{Channel, ChannelError};
 use crate::protocol::connection::Connection;
-use crate::protocol::packet::Packet;
 
 /// Python wrapper for a Rust Connection.
 #[pyclass(name = "Connection")]

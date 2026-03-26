@@ -8,7 +8,7 @@ use pyo3::types::{PyModule, PyTuple, PyType};
 
 use crate::engine::intervalsets::IntervalSet;
 
-#[pyclass(name = "IntervalSet")]
+#[pyclass(name = "IntervalSet", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyIntervalSet {
     inner: IntervalSet,

@@ -5,9 +5,6 @@
 
 use std::collections::HashMap;
 
-use rand::prelude::*;
-use rand::rngs::StdRng;
-
 use crate::engine::choice::{ChoiceConstraints, ChoiceType, ChoiceValue};
 use crate::engine::data::{InterestingOrigin, Status};
 

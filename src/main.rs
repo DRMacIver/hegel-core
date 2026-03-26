@@ -214,7 +214,7 @@ class RustTransport:
     let main_dict = py
         .import("__main__")?
         .getattr("__dict__")?
-        .downcast_into::<pyo3::types::PyDict>()?;
+        .cast_into::<pyo3::types::PyDict>()?;
     py.run(code, Some(&main_dict), None)?;
     let transport_cls = main_dict
         .get_item("RustTransport")?

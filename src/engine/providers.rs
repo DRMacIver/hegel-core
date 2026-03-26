@@ -8,7 +8,7 @@ use rand::prelude::*;
 use rand::rngs::StdRng;
 
 use crate::engine::floats::{
-    clamp, float_to_int, int_to_float, lex_to_float, next_down, next_up, sign_aware_lte,
+    clamp, float_to_int, lex_to_float, next_down, next_up, sign_aware_lte,
     MANTISSA_MASK,
 };
 use crate::engine::intervalsets::IntervalSet;

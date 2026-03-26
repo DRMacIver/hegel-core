@@ -7,14 +7,11 @@
 //! This module is a faithful port of the Python shrinker. Every method
 //! and heuristic is preserved exactly as-is.
 
-use std::collections::HashMap;
-
 use crate::engine::choice::{
-    ChoiceConstraints, ChoiceNode, ChoiceType, ChoiceValue, choice_to_index,
-    choice_equal, choice_key, choice_permitted, ChoiceKey,
+    ChoiceNode, ChoiceValue, choice_to_index,
+    choice_equal, choice_permitted,
 };
-use crate::engine::data::{ConjectureResult, Spans, Status};
-use crate::engine::junkdrawer::find_integer;
+use crate::engine::data::{ConjectureResult, Status};
 
 /// Sort key for choice sequences. Simpler sequences have smaller keys.
 ///
@@ -179,7 +176,8 @@ impl Shrinker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::choice::{IntegerConstraints, BooleanConstraints};
+    use std::collections::HashMap;
+    use crate::engine::choice::{ChoiceConstraints, ChoiceType, IntegerConstraints};
     use crate::engine::data::Spans;
 
     fn make_int_node(value: i128, min: i128, max: i128) -> ChoiceNode {

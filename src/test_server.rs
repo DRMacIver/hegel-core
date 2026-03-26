@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use crate::protocol::channel::{Channel, ChannelError, HandleRequestError};
+use crate::protocol::channel::{Channel, ChannelError};
 use crate::protocol::connection::Connection;
 
 /// Run a test server in the specified error simulation mode.
