@@ -72,7 +72,7 @@ check_no_python() {
     if [[ -n "$python_files" ]]; then
         local count
         count=$(echo "$python_files" | wc -l | tr -d ' ')
-        FAILURES+=("$count Python files found outside reference/ and scripts/")
+        FAILURES+=("$count Python files found outside reference/ and scripts/. REMEMBER: Your top priority is keeping ALL tests passing. Do NOT delete any Python file until its Rust replacement is fully working and validated by the existing test suite. Port incrementally — one module at a time.")
     fi
 }
 
