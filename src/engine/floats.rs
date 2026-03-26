@@ -329,4 +329,30 @@ mod tests {
         assert_eq!(reverse_bits(0xFF, 8), 0xFF);
         assert_eq!(reverse_bits(0, 8), 0);
     }
+
+    #[test]
+    fn test_float32_to_int() {
+        assert_eq!(float32_to_int(0.0f32), 0.0f32.to_bits());
+        assert_eq!(float32_to_int(1.0f32), 1.0f32.to_bits());
+        assert_eq!(float32_to_int(-1.0f32), (-1.0f32).to_bits());
+        assert_eq!(float32_to_int(f32::INFINITY), f32::INFINITY.to_bits());
+        let nan_bits = float32_to_int(f32::NAN);
+        assert!(f32::from_bits(nan_bits).is_nan());
+    }
+
+    #[test]
+    fn test_int_to_float32() {
+        assert_eq!(int_to_float32(0.0f32.to_bits()), 0.0f32);
+        assert_eq!(int_to_float32(1.0f32.to_bits()), 1.0f32);
+        assert_eq!(int_to_float32((-1.0f32).to_bits()), -1.0f32);
+        assert_eq!(int_to_float32(f32::INFINITY.to_bits()), f32::INFINITY);
+        assert!(int_to_float32(f32::NAN.to_bits()).is_nan());
+    }
+
+    #[test]
+    fn test_float32_int_roundtrip() {
+        for &f in &[0.0f32, 1.0, -1.0, 3.14, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(int_to_float32(float32_to_int(f)), f);
+        }
+    }
 }

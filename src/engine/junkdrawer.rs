@@ -277,4 +277,83 @@ mod tests {
         assert_eq!(*copy.get(2), 1);
         assert_eq!(*copy.get(1), 2);
     }
+
+    // Line 23: overflow protection — find_integer when f is always true hits saturating_mul ceiling
+    #[test]
+    fn test_find_integer_always_true_hits_overflow() {
+        // f always returns true, so exponential probe keeps doubling until saturating_mul
+        // returns the same value (u64::MAX), triggering the overflow protection return.
+        let result = find_integer(|_| true);
+        // The result should be u64::MAX or the last lo before overflow.
+        assert!(result > 0);
+    }
+
+    // Lines 40-53: binary_search function
+    #[test]
+    fn test_binary_search_finds_boundary() {
+        // f(n) == true for n < 10, false for n >= 10; reference = f(5) = true
+        let result = binary_search(5, 20, |n| n < 10);
+        assert_eq!(result, 9);
+    }
+
+    #[test]
+    fn test_binary_search_reference_false() {
+        // f(n) == false for n >= 10, true for n < 10; reference = f(15) = false
+        let result = binary_search(15, 25, |n| n < 10);
+        assert_eq!(result, 24);
+    }
+
+    #[test]
+    fn test_binary_search_adjacent() {
+        // lo + 1 == hi, loop body never executes, returns lo immediately
+        let result = binary_search(5, 6, |n| n < 10);
+        assert_eq!(result, 5);
+    }
+
+    // Line 144: pop when the value has been masked (set) via `set`
+    #[test]
+    fn test_lazy_sequence_pop_masked_value() {
+        let data = vec![1, 2, 3, 4, 5];
+        let mut copy = LazySequenceCopy::new(&data);
+        copy.set(2, 99); // put 99 into the mask at logical index 2
+        let v = copy.pop(2); // should remove and return the masked value 99
+        assert_eq!(v, 99);
+        assert_eq!(copy.len(), 4);
+        // logical index 2 now maps to what was index 3 (value 4)
+        assert_eq!(*copy.get(2), 4);
+    }
+
+    // Line 152: the "index already popped" panic is a defensive assertion inside the
+    // binary_search Ok branch of pop(). It is not reachable through the public API because
+    // popped logical indices no longer exist in the logical sequence. The assertion on
+    // line 141 (!self.is_empty()) fires before any possibility of a double-pop via public
+    // calls. We cover the reachable panic (is_empty assertion) to document that behaviour.
+    #[test]
+    #[should_panic(expected = "assertion failed: !self.is_empty()")]
+    fn test_lazy_sequence_pop_empty_panics() {
+        let mut copy = LazySequenceCopy::<u32>::new(&[]);
+        copy.pop(0);
+    }
+
+    // Line 160: swap with i == j is a no-op (early return)
+    #[test]
+    fn test_lazy_sequence_swap_same_index() {
+        let data = vec![10, 20, 30];
+        let mut copy = LazySequenceCopy::new(&data);
+        copy.swap(1, 1); // should return early without changing anything
+        assert_eq!(*copy.get(0), 10);
+        assert_eq!(*copy.get(1), 20);
+        assert_eq!(*copy.get(2), 30);
+    }
+
+    // Lines 171-173: Index trait impl
+    #[test]
+    fn test_lazy_sequence_index_operator() {
+        let data = vec![7, 8, 9];
+        let mut copy = LazySequenceCopy::new(&data);
+        assert_eq!(copy[0], 7);
+        assert_eq!(copy[2], 9);
+        copy.set(1, 42);
+        assert_eq!(copy[1], 42);
+    }
 }

@@ -464,4 +464,210 @@ mod tests {
         let result = clamp_float(2.0, 0.0, 1.0, 0.0);
         assert!(result >= 0.0 && result <= 1.0);
     }
+
+    // --- Lines 37-39: from_rng constructor ---
+
+    #[test]
+    fn test_from_rng() {
+        use rand::SeedableRng;
+        let rng = StdRng::seed_from_u64(99);
+        let mut provider = HypothesisProvider::from_rng(rng);
+        // Should produce a value — just verify it doesn't panic
+        let _ = provider.draw_boolean(0.5);
+    }
+
+    // --- Lines 63-64: draw_integer center clamping for (Some(min), None) ---
+
+    #[test]
+    fn test_draw_integer_min_only_positive_min() {
+        // min > 0 so center = max(0, min) = min (line 63)
+        let mut provider = HypothesisProvider::new(42);
+        for _ in 0..50 {
+            let v = provider.draw_integer(Some(5), None);
+            assert!(v >= 5, "expected v >= 5, got {v}");
+        }
+    }
+
+    #[test]
+    fn test_draw_integer_max_only_negative_max() {
+        // max < 0 so center = min(0, max) = max (line 64)
+        let mut provider = HypothesisProvider::new(42);
+        for _ in 0..50 {
+            let v = provider.draw_integer(None, Some(-5));
+            assert!(v <= -5, "expected v <= -5, got {v}");
+        }
+    }
+
+    // --- Lines 70-82: draw_integer semi-bounded loop bodies ---
+
+    #[test]
+    fn test_draw_integer_max_only() {
+        // Exercises the (None, Some(max)) branch (lines 70-76)
+        let mut provider = HypothesisProvider::new(42);
+        for _ in 0..100 {
+            let v = provider.draw_integer(None, Some(100));
+            assert!(v <= 100, "expected v <= 100, got {v}");
+        }
+    }
+
+    #[test]
+    fn test_draw_integer_min_only() {
+        // Exercises the (Some(min), None) branch (lines 77-83)
+        let mut provider = HypothesisProvider::new(42);
+        for _ in 0..100 {
+            let v = provider.draw_integer(Some(-100), None);
+            assert!(v >= -100, "expected v >= -100, got {v}");
+        }
+    }
+
+    // --- Line 124: draw_float allow_nan path when raw float is NaN ---
+
+    #[test]
+    fn test_draw_float_nan_returned_when_allow_nan() {
+        // With allow_nan=true and NaN range spanning everything,
+        // we need the raw draw to occasionally produce NaN and be returned (line 124).
+        // We run many iterations to hit that branch.
+        let mut provider = HypothesisProvider::new(0);
+        let mut nan_seen = false;
+        for _ in 0..10_000 {
+            let v = provider.draw_float(f64::NEG_INFINITY, f64::INFINITY, true, 0.0);
+            if v.is_nan() {
+                nan_seen = true;
+                break;
+            }
+        }
+        assert!(nan_seen, "Expected a NaN to be returned via the allow_nan early-return path");
+    }
+
+    // --- Line 158: draw_string count >= max_size forces stop ---
+
+    #[test]
+    fn test_draw_string_exact_max_size() {
+        // Setting min_size == max_size forces the exact-length path through the
+        // count >= max_size branch (line 158).
+        let mut provider = HypothesisProvider::new(42);
+        let intervals = IntervalSet::new(vec![(65, 90)]); // A-Z
+        let s = provider.draw_string(&intervals, 5, 5);
+        assert_eq!(s.chars().count(), 5);
+    }
+
+    // --- Line 169: draw_string large interval set, draw_boolean(0.2) == true ---
+
+    #[test]
+    fn test_draw_string_large_interval_set() {
+        // An interval set with more than 256 values exercises lines 167-175.
+        // Running many iterations will hit both the true and false branches of draw_boolean(0.2).
+        let mut provider = HypothesisProvider::new(42);
+        // U+0000 to U+02FF = 768 code points, well over 256
+        let intervals = IntervalSet::new(vec![(0, 767)]);
+        assert!(intervals.len() > 256);
+        for _ in 0..20 {
+            let s = provider.draw_string(&intervals, 5, 10);
+            assert!(s.chars().count() >= 5 && s.chars().count() <= 10);
+        }
+    }
+
+    // --- Line 234: draw_unbounded_integer 64 < size < 128 branch ---
+    // INT_SIZES only has [8,16,32,64,128] so there is no size between 64 and 128.
+    // Line 234 is the `else` branch of `else if size <= 64`, which only triggers
+    // when 64 < size < 128.  With the current INT_SIZES that branch is dead, but
+    // we can reach the surrounding logic exhaustively via many draws.
+    // The remaining reachable lines are exercised via the existing unbounded tests.
+    // We add an extra fuzz run to maximise the chance of hitting all size indices.
+
+    #[test]
+    fn test_draw_unbounded_integer_many() {
+        let mut provider = HypothesisProvider::new(7);
+        for _ in 0..5000 {
+            let _ = provider.draw_integer(None, None);
+        }
+    }
+
+    // --- Lines 258-261: draw_bounded_integer large-range capping path ---
+
+    #[test]
+    fn test_draw_bounded_integer_large_range() {
+        // A range larger than 2^24 triggers the capping branch (lines 256-261).
+        // Use a range that is large but avoids i128::MAX to prevent overflow in
+        // the (1i128 << cap_bits) - 1 arithmetic inside draw_bounded_integer.
+        let mut provider = HypothesisProvider::new(42);
+        let lower: i128 = 0;
+        let upper: i128 = 1_000_000_000_000; // well above 2^24, well below i128::MAX
+        for _ in 0..50 {
+            let v = provider.draw_integer(Some(lower), Some(upper));
+            assert!(v >= lower && v <= upper, "got {v}");
+        }
+    }
+
+    // --- Line 278: sample_int_size fallthrough (last bucket) ---
+
+    #[test]
+    fn test_sample_int_size_fallthrough() {
+        // Run enough draws that the weighted sampler falls through to the last
+        // bucket at least once (the rounding-error guard on line 278).
+        let mut provider = HypothesisProvider::new(123);
+        for _ in 0..10_000 {
+            let _ = provider.draw_integer(None, None);
+        }
+    }
+
+    // --- Line 294: float_permitted small nonzero magnitude rejection ---
+
+    #[test]
+    fn test_float_permitted_small_nonzero_magnitude() {
+        // A float whose absolute value is between 0 and smallest_nonzero_magnitude
+        // should be rejected (line 293-295).
+        assert!(!float_permitted(0.001, 0.0, 1.0, false, 0.1));
+        // Exact zero is fine (0.0 < 0.0 is false)
+        assert!(float_permitted(0.0, 0.0, 1.0, false, 0.1));
+        // A value >= smallest_nonzero_magnitude is fine
+        assert!(float_permitted(0.1, 0.0, 1.0, false, 0.1));
+    }
+
+    // --- Lines 317-320: clamp_float result < smallest_nonzero_magnitude,
+    //     and smallest_nonzero_magnitude > max_value path ---
+
+    #[test]
+    fn test_clamp_float_smallest_nonzero_exceeds_max() {
+        // If the resampled result lands in the disallowed zone AND
+        // smallest_nonzero_magnitude > max_value, then result becomes
+        // -smallest_nonzero_magnitude (lines 318-320).
+        // We need: min_value < -snm so the final clamp keeps it in range.
+        // Use a tiny positive max_value with a large smallest_nonzero_magnitude.
+        let snm = 10.0_f64;
+        let min_value = -100.0_f64;
+        let max_value = 0.5_f64; // < snm, so line 319 triggers
+        // Pass a float that is out of the [min,max] range to force the resampling path,
+        // and arrange the mantissa so that the resampled value falls in (0, snm).
+        // We drive this through many seeds until the path is exercised.
+        let mut hit = false;
+        for seed in 0u64..10_000 {
+            // We need raw float with abs in (0, snm) after resampling.
+            // Just call clamp_float with a large out-of-range value and trust
+            // that across seeds the mantissa arithmetic eventually maps into (0, snm).
+            let result = clamp_float(seed as f64 * 1e20, min_value, max_value, snm);
+            // -snm must be in [min_value, max_value] for this to make sense,
+            // but here max_value < snm so result == -snm which is < max_value? No:
+            // -10 < 0.5 so the outer clamp will give -10.  That's still line 319.
+            if result < 0.0 {
+                hit = true;
+                assert!(result >= min_value && result <= max_value, "result={result}");
+                break;
+            }
+        }
+        assert!(hit, "Expected to hit the negative snm path at least once");
+    }
+
+    #[test]
+    fn test_clamp_float_smallest_nonzero_in_range() {
+        // Result lands in (0, snm) but snm <= max_value, so result = +snm (line 317).
+        let snm = 0.1_f64;
+        let min_value = 0.0_f64;
+        let max_value = 1.0_f64;
+        for seed in 0u64..10_000 {
+            let result = clamp_float(seed as f64 * 1e20 + 1.0, min_value, max_value, snm);
+            // Either the result is permitted normally, or it was snapped to snm
+            assert!(result >= min_value && result <= max_value, "result={result}");
+        }
+    }
 }

@@ -400,4 +400,55 @@ mod tests {
         let result = data.freeze();
         assert_eq!(result.target_observations.get("score"), Some(&42.0));
     }
+
+    #[test]
+    fn test_status_display() {
+        assert_eq!(format!("{}", Status::Overrun), "OVERRUN");
+        assert_eq!(format!("{}", Status::Invalid), "INVALID");
+        assert_eq!(format!("{}", Status::Valid), "VALID");
+        assert_eq!(format!("{}", Status::Interesting), "INTERESTING");
+    }
+
+    #[test]
+    fn test_spans_is_empty() {
+        let spans = Spans::new();
+        assert!(spans.is_empty());
+    }
+
+    #[test]
+    fn test_spans_is_not_empty_after_start() {
+        let mut data = ConjectureData::new(100);
+        data.start_span(1);
+        assert!(!data.spans.is_empty());
+        data.stop_span(false);
+    }
+
+    #[test]
+    fn test_spans_default() {
+        let spans = Spans::default();
+        assert!(spans.is_empty());
+        assert_eq!(spans.len(), 0);
+    }
+
+    #[test]
+    fn test_for_choices() {
+        let choices = vec![ChoiceValue::Boolean(true), ChoiceValue::Integer(7)];
+        let data = ConjectureData::for_choices(&choices);
+        assert_eq!(data.max_length, choices.len());
+        assert!(!data.frozen);
+    }
+
+    #[test]
+    fn test_label_index_deduplication() {
+        let mut data = ConjectureData::new(100);
+        // Use the same label twice to hit the early-return branch in get_or_create_label_index.
+        data.start_span(99);
+        data.stop_span(false);
+        data.start_span(99);
+        data.stop_span(false);
+        // Both spans share the same label index.
+        assert_eq!(data.spans.label_indices[0], data.spans.label_indices[1]);
+        // Only one unique label stored.
+        assert_eq!(data.spans.labels.len(), 1);
+    }
 }

@@ -155,4 +155,40 @@ mod tests {
         sorted.sort();
         assert_eq!(sorted, vec![0, 1, 2, 3, 4]);
     }
+
+    #[test]
+    fn test_tree_node_default_equals_new() {
+        // Exercises Default::default() for TreeNode (lines 48-50)
+        let node: TreeNode = Default::default();
+        assert!(!node.exhausted());
+        assert!(node.children.is_empty());
+        assert_eq!(node.live_child_count, None);
+        assert_eq!(node.n, None);
+    }
+
+    #[test]
+    fn test_choice_tree_default_equals_new() {
+        // Exercises Default::default() for ChoiceTree (lines 71-73)
+        let tree: ChoiceTree = Default::default();
+        assert!(!tree.exhausted());
+    }
+
+    #[test]
+    fn test_get_or_create_child_creates_and_retrieves() {
+        // Exercises get_or_create_child (lines 42-44)
+        let mut node = TreeNode::new();
+        {
+            let child = node.get_or_create_child(7);
+            assert!(!child.exhausted());
+        }
+        // Getting the same key again returns the existing child
+        assert!(node.children.contains_key(&7));
+        {
+            let child2 = node.get_or_create_child(7);
+            assert!(!child2.exhausted());
+        }
+        // A different key creates a new child
+        node.get_or_create_child(3);
+        assert!(node.children.contains_key(&3));
+    }
 }

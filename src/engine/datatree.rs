@@ -188,4 +188,55 @@ mod tests {
         let key = ChoiceKey::from(&ChoiceValue::Boolean(true));
         assert_eq!(key, ChoiceKey::Boolean(true));
     }
+
+    #[test]
+    fn test_previously_unseen_behaviour_display() {
+        let err = PreviouslyUnseenBehaviour;
+        assert_eq!(format!("{}", err), "PreviouslyUnseenBehaviour");
+    }
+
+    #[test]
+    fn test_choice_key_from_float() {
+        let f = 3.14f64;
+        let key = ChoiceKey::from(&ChoiceValue::Float(f));
+        assert_eq!(key, ChoiceKey::Float(f.to_bits()));
+    }
+
+    #[test]
+    fn test_choice_key_from_string() {
+        let key = ChoiceKey::from(&ChoiceValue::String("hello".to_string()));
+        assert_eq!(key, ChoiceKey::String("hello".to_string()));
+    }
+
+    #[test]
+    fn test_choice_key_from_bytes() {
+        let key = ChoiceKey::from(&ChoiceValue::Bytes(vec![1, 2, 3]));
+        assert_eq!(key, ChoiceKey::Bytes(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn test_tree_node_default_trait() {
+        let node = TreeNode::default();
+        assert!(node.choice_types.is_empty());
+        assert!(!node.is_exhausted);
+        assert!(matches!(node.transition, Transition::Unknown));
+    }
+
+    #[test]
+    fn test_data_tree_default() {
+        let tree = DataTree::default();
+        assert!(!tree.is_exhausted());
+    }
+
+    #[test]
+    fn test_tree_recording_observer_new() {
+        let observer = TreeRecordingObserver::new();
+        assert!(!observer.tree_complete);
+    }
+
+    #[test]
+    fn test_tree_recording_observer_default() {
+        let observer = TreeRecordingObserver::default();
+        assert!(!observer.tree_complete);
+    }
 }

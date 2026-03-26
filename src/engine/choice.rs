@@ -435,4 +435,213 @@ mod tests {
         let back = float_from_index(idx);
         assert_eq!(back, -1.0);
     }
+
+    // --- choice_permitted: uncovered branches ---
+
+    #[test]
+    fn test_choice_permitted_integer_no_bounds() {
+        // No min or max: any value is permitted (exercises the None arms on lines 123/128)
+        let c = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: None,
+            max_value: None,
+            weights: None,
+            shrink_towards: 0,
+        });
+        assert!(choice_permitted(&ChoiceValue::Integer(i128::MIN), &c));
+        assert!(choice_permitted(&ChoiceValue::Integer(i128::MAX), &c));
+    }
+
+    #[test]
+    fn test_choice_permitted_float_smallest_nonzero_magnitude() {
+        // Value with 0 < abs < smallest_nonzero_magnitude should be rejected (line 136)
+        let c = ChoiceConstraints::Float(FloatConstraints {
+            min_value: f64::NEG_INFINITY,
+            max_value: f64::INFINITY,
+            allow_nan: false,
+            smallest_nonzero_magnitude: 1.0,
+        });
+        assert!(!choice_permitted(&ChoiceValue::Float(0.5), &c));
+        // Exactly the magnitude boundary is permitted
+        assert!(choice_permitted(&ChoiceValue::Float(1.0), &c));
+        // Zero is always permitted (abs == 0.0, condition is 0.0 < 0.0 which is false)
+        assert!(choice_permitted(&ChoiceValue::Float(0.0), &c));
+    }
+
+    #[test]
+    fn test_choice_permitted_string_constraints() {
+        let c = ChoiceConstraints::String(StringConstraints {
+            intervals: vec![(b'a' as u32, b'z' as u32)],
+            min_size: 2,
+            max_size: 4,
+        });
+        // Valid string
+        assert!(choice_permitted(&ChoiceValue::String("abc".to_string()), &c));
+        // Too short (line 141-142)
+        assert!(!choice_permitted(&ChoiceValue::String("a".to_string()), &c));
+        // Too long (line 144-145)
+        assert!(!choice_permitted(&ChoiceValue::String("abcde".to_string()), &c));
+        // Character not in interval (line 147-150)
+        assert!(!choice_permitted(&ChoiceValue::String("ab1".to_string()), &c));
+    }
+
+    #[test]
+    fn test_choice_permitted_bytes_constraints() {
+        let c = ChoiceConstraints::Bytes(BytesConstraints {
+            min_size: 2,
+            max_size: 4,
+        });
+        // Valid bytes
+        assert!(choice_permitted(&ChoiceValue::Bytes(vec![1, 2, 3]), &c));
+        // Too short (line 153-154)
+        assert!(!choice_permitted(&ChoiceValue::Bytes(vec![1]), &c));
+        // Too long (line 156)
+        assert!(!choice_permitted(&ChoiceValue::Bytes(vec![1, 2, 3, 4, 5]), &c));
+    }
+
+    #[test]
+    fn test_choice_permitted_boolean_never() {
+        // p <= 0.0: only false is permitted (line 160)
+        let c = ChoiceConstraints::Boolean(BooleanConstraints { p: 0.0 });
+        assert!(choice_permitted(&ChoiceValue::Boolean(false), &c));
+        assert!(!choice_permitted(&ChoiceValue::Boolean(true), &c));
+    }
+
+    #[test]
+    fn test_choice_permitted_mismatched_types() {
+        // Mismatched value/constraint types hit the _ => false arm (line 167)
+        let int_c = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: None, max_value: None, weights: None, shrink_towards: 0,
+        });
+        assert!(!choice_permitted(&ChoiceValue::Boolean(true), &int_c));
+        assert!(!choice_permitted(&ChoiceValue::Float(1.0), &int_c));
+    }
+
+    // --- choice_to_index: semi-bounded and bounded branches ---
+
+    #[test]
+    fn test_choice_to_index_integer_semi_bounded_below() {
+        // min_value only (lines 192, 194-195, 197)
+        let c = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: Some(0),
+            max_value: None,
+            weights: None,
+            shrink_towards: 0,
+        });
+        // Near shrink_towards: uses zigzag (line 195)
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(0), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(1), &c), 1);
+        // Far above: uses choice - min_value (line 197)
+        // shrink_towards clamped to 0 (min), distance from 0 > distance from 0 to 0 = 0
+        // For value=100, distance=100, (shrink_towards - min_value)=0, 100 > 0 => line 197
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(100), &c), 100);
+    }
+
+    #[test]
+    fn test_choice_to_index_integer_semi_bounded_above() {
+        // max_value only (lines 200, 202-203, 205)
+        // shrink_towards=5, max_value=10: shrink_towards clamped to min(5, 10) = 5
+        // (max_value - shrink_towards).unsigned_abs() = 5
+        let c = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: None,
+            max_value: Some(10),
+            weights: None,
+            shrink_towards: 5,
+        });
+        // choice=5: distance=0 <= 5, zigzag_index(5,5)=0 (line 203)
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(5), &c), 0);
+        // choice=7: distance=2 <= 5, zigzag(7,5)=3 (line 203)
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(7), &c), 3);
+        // choice=-1: distance=6 > 5, max_value - choice = 10 - (-1) = 11 (line 205)
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(-1), &c), 11);
+    }
+
+    #[test]
+    fn test_choice_to_index_integer_bounded_above_exhausted_first() {
+        // Bounded, above side exhausted first (lines 219-220, 222)
+        // shrink_towards - min_value >= max_value - shrink_towards
+        // e.g. min=0, max=4, shrink_towards=2 => below_dist=2, above_dist=2 (equal => above branch)
+        let c = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: Some(0),
+            max_value: Some(4),
+            weights: None,
+            shrink_towards: 2,
+        });
+        // Near shrink_towards: zigzag (line 220)
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(2), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(3), &c), 1);
+        // Far from shrink_towards on the below side: max_value - choice (line 222)
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(0), &c), 4);
+    }
+
+    // --- choice_to_index: String and Bytes arms ---
+
+    #[test]
+    fn test_choice_to_index_string() {
+        // Lines 239, 241
+        let c = ChoiceConstraints::String(StringConstraints {
+            intervals: vec![(0, 0x10FFFF)],
+            min_size: 0,
+            max_size: 100,
+        });
+        assert_eq!(choice_to_index(&ChoiceValue::String("".to_string()), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::String("hello".to_string()), &c), 5);
+    }
+
+    #[test]
+    fn test_choice_to_index_bytes() {
+        // Lines 243, 245
+        let c = ChoiceConstraints::Bytes(BytesConstraints { min_size: 0, max_size: 100 });
+        assert_eq!(choice_to_index(&ChoiceValue::Bytes(vec![]), &c), 0);
+        assert_eq!(choice_to_index(&ChoiceValue::Bytes(vec![1, 2, 3]), &c), 3);
+    }
+
+    #[test]
+    fn test_choice_to_index_mismatched() {
+        // Line 247: mismatched types return 0
+        let bool_c = ChoiceConstraints::Boolean(BooleanConstraints { p: 0.5 });
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(42), &bool_c), 0);
+    }
+
+    // --- choice_to_index_simple: all arms ---
+
+    #[test]
+    fn test_choice_to_index_simple_all_variants() {
+        // Lines 255-259
+        assert_eq!(choice_to_index_simple(&ChoiceValue::Integer(0)), 0);
+        assert_eq!(choice_to_index_simple(&ChoiceValue::Integer(1)), 1);
+        assert_eq!(choice_to_index_simple(&ChoiceValue::Boolean(false)), 0);
+        assert_eq!(choice_to_index_simple(&ChoiceValue::Boolean(true)), 1);
+        assert_eq!(choice_to_index_simple(&ChoiceValue::Float(0.0)), 0);
+        assert_eq!(choice_to_index_simple(&ChoiceValue::String("hi".to_string())), 2);
+        assert_eq!(choice_to_index_simple(&ChoiceValue::Bytes(vec![1, 2])), 2);
+    }
+
+    // --- choice_key for String/Bytes and choice_equal ---
+
+    #[test]
+    fn test_choice_key_string_and_bytes() {
+        // Lines 278-279
+        let sk = choice_key(&ChoiceValue::String("foo".to_string()));
+        assert_eq!(sk, ChoiceKey::String("foo".to_string()));
+
+        let bk = choice_key(&ChoiceValue::Bytes(vec![1, 2, 3]));
+        assert_eq!(bk, ChoiceKey::Bytes(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn test_choice_equal() {
+        // Lines 284-286
+        assert!(choice_equal(&ChoiceValue::Integer(5), &ChoiceValue::Integer(5)));
+        assert!(!choice_equal(&ChoiceValue::Integer(5), &ChoiceValue::Integer(6)));
+        assert!(choice_equal(
+            &ChoiceValue::String("abc".to_string()),
+            &ChoiceValue::String("abc".to_string())
+        ));
+        assert!(!choice_equal(
+            &ChoiceValue::Boolean(true),
+            &ChoiceValue::Boolean(false)
+        ));
+        // Float: -0.0 != 0.0
+        assert!(!choice_equal(&ChoiceValue::Float(0.0), &ChoiceValue::Float(-0.0)));
+    }
 }

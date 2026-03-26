@@ -249,4 +249,89 @@ mod tests {
         assert!(db.fetch(b"src").is_empty());
         assert_eq!(db.fetch(b"dest"), vec![b"value1".to_vec()]);
     }
+
+    #[test]
+    fn test_directory_db_path() {
+        let dir = TempDir::new().unwrap();
+        let db = DirectoryBasedExampleDatabase::new(dir.path());
+        assert_eq!(db.path(), dir.path());
+    }
+
+    #[test]
+    fn test_directory_db_move_value_same_key() {
+        let dir = TempDir::new().unwrap();
+        let db = DirectoryBasedExampleDatabase::new(dir.path());
+
+        // move_value with src == dest should just save the value
+        db.move_value(b"key1", b"key1", b"value1");
+        let fetched = db.fetch(b"key1");
+        assert_eq!(fetched.len(), 1);
+        assert!(fetched.contains(&b"value1".to_vec()));
+    }
+
+    #[test]
+    fn test_directory_db_move_value_different_keys() {
+        let dir = TempDir::new().unwrap();
+        let db = DirectoryBasedExampleDatabase::new(dir.path());
+
+        db.save(b"src", b"value1");
+        db.move_value(b"src", b"dest", b"value1");
+
+        assert!(db.fetch(b"src").is_empty());
+        let fetched = db.fetch(b"dest");
+        assert_eq!(fetched.len(), 1);
+        assert!(fetched.contains(&b"value1".to_vec()));
+    }
+
+    #[test]
+    fn test_directory_db_move_value_nonexistent_falls_back_to_save() {
+        let dir = TempDir::new().unwrap();
+        let db = DirectoryBasedExampleDatabase::new(dir.path());
+
+        // move_value when value doesn't exist at src: rename will fail,
+        // falls back to delete (no-op) + save
+        db.move_value(b"src", b"dest", b"value1");
+
+        assert!(db.fetch(b"src").is_empty());
+        let fetched = db.fetch(b"dest");
+        assert_eq!(fetched.len(), 1);
+        assert!(fetched.contains(&b"value1".to_vec()));
+    }
+
+    #[test]
+    fn test_in_memory_db_default() {
+        let db = InMemoryExampleDatabase::default();
+        // A default database starts empty
+        assert!(db.fetch(b"any_key").is_empty());
+    }
+
+    #[test]
+    fn test_in_memory_db_delete_removes_key_when_empty() {
+        let db = InMemoryExampleDatabase::new();
+
+        db.save(b"key1", b"value1");
+        // After deleting the only value, the key should be fully removed
+        db.delete(b"key1", b"value1");
+
+        // Fetch should return empty (key was removed from the map)
+        assert!(db.fetch(b"key1").is_empty());
+        // Saving a new value under the same key should work cleanly
+        db.save(b"key1", b"value2");
+        assert_eq!(db.fetch(b"key1"), vec![b"value2".to_vec()]);
+    }
+
+    #[test]
+    fn test_directory_db_save_create_dir_fails() {
+        // Point the database at a path whose parent is a file (not a dir),
+        // so create_dir_all will fail. save() should silently return.
+        let dir = TempDir::new().unwrap();
+        let file_path = dir.path().join("not_a_dir");
+        std::fs::write(&file_path, b"I am a file").unwrap();
+        // Use a path nested under the file — impossible to create as a dir
+        let db = DirectoryBasedExampleDatabase::new(file_path.join("subdir"));
+        // Should not panic; error is swallowed
+        db.save(b"key1", b"value1");
+        // fetch returns empty because the directory doesn't exist
+        assert!(db.fetch(b"key1").is_empty());
+    }
 }

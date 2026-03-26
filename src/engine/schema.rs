@@ -428,4 +428,417 @@ mod tests {
             panic!("expected bytes");
         }
     }
+
+    // --- sampled_from empty ---
+
+    #[test]
+    fn test_sampled_from_empty_is_error() {
+        let s = schema(vec![(
+            "sampled_from",
+            ciborium::Value::Array(vec![]),
+        )]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("sampled_from is empty"));
+    }
+
+    // --- one_of ---
+
+    #[test]
+    fn test_one_of() {
+        let s = schema(vec![(
+            "one_of",
+            ciborium::Value::Array(vec![
+                schema(vec![("type", ciborium::Value::Text("null".into()))]),
+                schema(vec![("type", ciborium::Value::Text("boolean".into()))]),
+            ]),
+        )]);
+        let mut p = HypothesisProvider::new(42);
+        let result = generate_from_schema(&s, &mut p).unwrap();
+        assert!(matches!(
+            result,
+            ciborium::Value::Null | ciborium::Value::Bool(_)
+        ));
+    }
+
+    #[test]
+    fn test_one_of_empty_is_error() {
+        let s = schema(vec![(
+            "one_of",
+            ciborium::Value::Array(vec![]),
+        )]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("one_of is empty"));
+    }
+
+    // --- list hitting max_size cap ---
+
+    #[test]
+    fn test_list_max_size_cap() {
+        // min_size == max_size forces exactly max_size elements
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("list".into())),
+            (
+                "elements",
+                schema(vec![("type", ciborium::Value::Text("null".into()))]),
+            ),
+            ("min_size", ciborium::Value::Integer(3.into())),
+            ("max_size", ciborium::Value::Integer(3.into())),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let result = generate_from_schema(&s, &mut p).unwrap();
+        if let ciborium::Value::Array(arr) = result {
+            assert_eq!(arr.len(), 3);
+        } else {
+            panic!("expected array");
+        }
+    }
+
+    // --- list missing elements ---
+
+    #[test]
+    fn test_list_missing_elements_is_error() {
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("list".into())),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("list missing 'elements'"));
+    }
+
+    // --- tuple ---
+
+    #[test]
+    fn test_tuple() {
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("tuple".into())),
+            (
+                "elements",
+                ciborium::Value::Array(vec![
+                    schema(vec![("type", ciborium::Value::Text("null".into()))]),
+                    schema(vec![("type", ciborium::Value::Text("boolean".into()))]),
+                ]),
+            ),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let result = generate_from_schema(&s, &mut p).unwrap();
+        if let ciborium::Value::Array(arr) = result {
+            assert_eq!(arr.len(), 2);
+            assert_eq!(arr[0], ciborium::Value::Null);
+        } else {
+            panic!("expected array");
+        }
+    }
+
+    #[test]
+    fn test_tuple_missing_elements_is_error() {
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("tuple".into())),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("tuple missing 'elements' array"));
+    }
+
+    // --- dict ---
+
+    #[test]
+    fn test_dict() {
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("dict".into())),
+            (
+                "keys",
+                schema(vec![("type", ciborium::Value::Text("null".into()))]),
+            ),
+            (
+                "values",
+                schema(vec![("type", ciborium::Value::Text("boolean".into()))]),
+            ),
+            ("min_size", ciborium::Value::Integer(1.into())),
+            ("max_size", ciborium::Value::Integer(3.into())),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let result = generate_from_schema(&s, &mut p).unwrap();
+        if let ciborium::Value::Array(pairs) = result {
+            assert!(!pairs.is_empty());
+            for pair in &pairs {
+                if let ciborium::Value::Array(kv) = pair {
+                    assert_eq!(kv.len(), 2);
+                    assert_eq!(kv[0], ciborium::Value::Null);
+                } else {
+                    panic!("expected key-value pair array");
+                }
+            }
+        } else {
+            panic!("expected array of pairs");
+        }
+    }
+
+    #[test]
+    fn test_dict_max_size_cap() {
+        // min_size == max_size forces exactly max_size entries
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("dict".into())),
+            (
+                "keys",
+                schema(vec![("type", ciborium::Value::Text("null".into()))]),
+            ),
+            (
+                "values",
+                schema(vec![("type", ciborium::Value::Text("null".into()))]),
+            ),
+            ("min_size", ciborium::Value::Integer(2.into())),
+            ("max_size", ciborium::Value::Integer(2.into())),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let result = generate_from_schema(&s, &mut p).unwrap();
+        if let ciborium::Value::Array(pairs) = result {
+            assert_eq!(pairs.len(), 2);
+        } else {
+            panic!("expected array");
+        }
+    }
+
+    #[test]
+    fn test_dict_missing_keys_is_error() {
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("dict".into())),
+            (
+                "values",
+                schema(vec![("type", ciborium::Value::Text("null".into()))]),
+            ),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("dict missing 'keys'"));
+    }
+
+    #[test]
+    fn test_dict_missing_values_is_error() {
+        let s = schema(vec![
+            ("type", ciborium::Value::Text("dict".into())),
+            (
+                "keys",
+                schema(vec![("type", ciborium::Value::Text("null".into()))]),
+            ),
+        ]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("dict missing 'values'"));
+    }
+
+    // --- unsupported named types ---
+
+    #[test]
+    fn test_email_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("email".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_url_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("url".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_domain_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("domain".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_ipv4_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("ipv4".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_ipv6_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("ipv6".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_date_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("date".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_time_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("time".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_datetime_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("datetime".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    #[test]
+    fn test_regex_unsupported() {
+        let s = schema(vec![("type", ciborium::Value::Text("regex".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(_)));
+    }
+
+    // --- unknown type ---
+
+    #[test]
+    fn test_unknown_type_is_error() {
+        let s = schema(vec![("type", ciborium::Value::Text("frombulator".into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::UnsupportedType(ref t) if t == "frombulator"));
+        assert!(err.to_string().contains("frombulator"));
+    }
+
+    // --- SchemaError Display ---
+
+    #[test]
+    fn test_schema_error_display_invalid_schema() {
+        let e = SchemaError::InvalidSchema("bad stuff".into());
+        assert_eq!(e.to_string(), "Invalid schema: bad stuff");
+    }
+
+    #[test]
+    fn test_schema_error_display_unsupported_type() {
+        let e = SchemaError::UnsupportedType("frobnitz".into());
+        assert_eq!(e.to_string(), "Unsupported schema type: frobnitz");
+    }
+
+    // --- top-level not-a-map ---
+
+    #[test]
+    fn test_generate_from_non_map_is_error() {
+        let not_a_map = ciborium::Value::Integer(42.into());
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&not_a_map, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("expected map"));
+    }
+
+    // --- missing 'type' field ---
+
+    #[test]
+    fn test_missing_type_field_is_error() {
+        let s = schema(vec![("foo", ciborium::Value::Integer(1.into()))]);
+        let mut p = HypothesisProvider::new(42);
+        let err = generate_from_schema(&s, &mut p).unwrap_err();
+        assert!(matches!(err, SchemaError::InvalidSchema(_)));
+        assert!(err.to_string().contains("missing 'type' field"));
+    }
+
+    // --- helper function branches ---
+
+    #[test]
+    fn test_as_map_non_map_returns_none() {
+        let v = ciborium::Value::Integer(1.into());
+        assert!(as_map(&v).is_none());
+    }
+
+    #[test]
+    fn test_as_array_non_array_returns_none() {
+        let v = ciborium::Value::Integer(1.into());
+        assert!(as_array(&v).is_none());
+    }
+
+    #[test]
+    fn test_map_get_str_non_text_returns_none() {
+        // key exists but value is not a Text
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Integer(1.into()),
+        )];
+        assert!(map_get_str(&map, "k").is_none());
+    }
+
+    #[test]
+    fn test_map_get_f64_from_integer() {
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Integer(7.into()),
+        )];
+        assert_eq!(map_get_f64(&map, "k"), Some(7.0_f64));
+    }
+
+    #[test]
+    fn test_map_get_f64_non_numeric_returns_none() {
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Text("hello".into()),
+        )];
+        assert!(map_get_f64(&map, "k").is_none());
+    }
+
+    #[test]
+    fn test_map_get_i128_null_returns_none() {
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Null,
+        )];
+        assert!(map_get_i128(&map, "k").is_none());
+    }
+
+    #[test]
+    fn test_map_get_i128_non_integer_returns_none() {
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Text("x".into()),
+        )];
+        assert!(map_get_i128(&map, "k").is_none());
+    }
+
+    #[test]
+    fn test_map_get_usize_null_returns_none() {
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Null,
+        )];
+        assert!(map_get_usize(&map, "k").is_none());
+    }
+
+    #[test]
+    fn test_map_get_usize_non_integer_returns_none() {
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Text("x".into()),
+        )];
+        assert!(map_get_usize(&map, "k").is_none());
+    }
+
+    #[test]
+    fn test_map_get_bool_non_bool_returns_none() {
+        let map = vec![(
+            ciborium::Value::Text("k".into()),
+            ciborium::Value::Integer(1.into()),
+        )];
+        assert!(map_get_bool(&map, "k").is_none());
+    }
 }

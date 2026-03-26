@@ -283,4 +283,208 @@ mod tests {
             other => panic!("Expected Integer(5), got {other:?}"),
         }
     }
+
+    // --- Coverage for Status::Invalid and Status::Overrun branches (lines 145-146) ---
+
+    #[test]
+    fn test_runner_counts_invalid_examples() {
+        let mut runner = ConjectureRunner::new(
+            Box::new(|data: &mut ConjectureData| {
+                data.conclude_test(Status::Invalid);
+            }),
+            1,
+            RunnerSettings {
+                max_examples: 5,
+                ..Default::default()
+            },
+            None,
+        );
+        runner.run();
+        assert_eq!(runner.invalid_examples, 5);
+        assert_eq!(runner.valid_examples, 0);
+        assert_eq!(runner.overrun_examples, 0);
+    }
+
+    #[test]
+    fn test_runner_counts_overrun_examples() {
+        let mut runner = ConjectureRunner::new(
+            Box::new(|data: &mut ConjectureData| {
+                data.conclude_test(Status::Overrun);
+            }),
+            2,
+            RunnerSettings {
+                max_examples: 5,
+                ..Default::default()
+            },
+            None,
+        );
+        runner.run();
+        assert_eq!(runner.overrun_examples, 5);
+        assert_eq!(runner.valid_examples, 0);
+        assert_eq!(runner.invalid_examples, 0);
+    }
+
+    // --- Coverage for simplest_value Boolean, Float, String, Bytes (lines 220-223) ---
+
+    #[test]
+    fn test_simplest_value_boolean() {
+        let c = ChoiceConstraints::Boolean(crate::engine::choice::BooleanConstraints { p: 0.5 });
+        let v = simplest_value(&c);
+        assert!(matches!(v, Some(ChoiceValue::Boolean(false))));
+    }
+
+    #[test]
+    fn test_simplest_value_float() {
+        let c = ChoiceConstraints::Float(crate::engine::choice::FloatConstraints {
+            min_value: f64::NEG_INFINITY,
+            max_value: f64::INFINITY,
+            allow_nan: false,
+            smallest_nonzero_magnitude: 0.0,
+        });
+        let v = simplest_value(&c);
+        assert!(matches!(v, Some(ChoiceValue::Float(f)) if f == 0.0));
+    }
+
+    #[test]
+    fn test_simplest_value_string() {
+        let c = ChoiceConstraints::String(crate::engine::choice::StringConstraints {
+            intervals: vec![(0, 0x10FFFF)],
+            min_size: 0,
+            max_size: 100,
+        });
+        let v = simplest_value(&c);
+        assert!(matches!(v, Some(ChoiceValue::String(ref s)) if s.is_empty()));
+    }
+
+    #[test]
+    fn test_simplest_value_bytes() {
+        let c = ChoiceConstraints::Bytes(crate::engine::choice::BytesConstraints {
+            min_size: 0,
+            max_size: 100,
+        });
+        let v = simplest_value(&c);
+        assert!(matches!(v, Some(ChoiceValue::Bytes(ref b)) if b.is_empty()));
+    }
+
+    #[test]
+    fn test_simplest_value_integer_no_bounds() {
+        // shrink_towards=7, no min/max => simplest is Integer(7)
+        let c = ChoiceConstraints::Integer(crate::engine::choice::IntegerConstraints {
+            min_value: None,
+            max_value: None,
+            weights: None,
+            shrink_towards: 7,
+        });
+        let v = simplest_value(&c);
+        assert!(matches!(v, Some(ChoiceValue::Integer(7))));
+    }
+
+    // --- Coverage for debug method (lines 202, 204) ---
+
+    #[test]
+    fn test_runner_debug_does_not_panic() {
+        let runner = ConjectureRunner::new(
+            Box::new(|data: &mut ConjectureData| {
+                data.conclude_test(Status::Valid);
+            }),
+            3,
+            RunnerSettings::default(),
+            None,
+        );
+        // debug() is a no-op; calling it should not panic
+        runner.debug("hello from test");
+        runner.debug("");
+    }
+
+    // --- Coverage for shrink_interesting_examples loop (lines 171-190) ---
+    // The loop iterates over nodes of each interesting example and calls simplest_value.
+    // We exercise this by finding an interesting example whose result has nodes.
+
+    #[test]
+    fn test_shrink_interesting_examples_loop_runs_with_nodes() {
+        use crate::engine::choice::{
+            BooleanConstraints, BytesConstraints, ChoiceType, FloatConstraints,
+            IntegerConstraints, StringConstraints,
+        };
+
+        // Build a runner that marks interesting on the first call and records some choices.
+        // We pre-populate a result with various node types to exercise all simplest_value arms
+        // inside the shrink loop.
+        let mut runner = ConjectureRunner::new(
+            Box::new(|data: &mut ConjectureData| {
+                // Record one choice of each type so the nodes vec is non-empty.
+                data.record_choice(
+                    ChoiceType::Integer,
+                    ChoiceValue::Integer(42),
+                    ChoiceConstraints::Integer(IntegerConstraints {
+                        min_value: Some(0),
+                        max_value: Some(100),
+                        weights: None,
+                        shrink_towards: 0,
+                    }),
+                    false,
+                );
+                data.record_choice(
+                    ChoiceType::Boolean,
+                    ChoiceValue::Boolean(true),
+                    ChoiceConstraints::Boolean(BooleanConstraints { p: 0.5 }),
+                    false,
+                );
+                data.record_choice(
+                    ChoiceType::Float,
+                    ChoiceValue::Float(3.14),
+                    ChoiceConstraints::Float(FloatConstraints {
+                        min_value: f64::NEG_INFINITY,
+                        max_value: f64::INFINITY,
+                        allow_nan: false,
+                        smallest_nonzero_magnitude: 0.0,
+                    }),
+                    false,
+                );
+                data.record_choice(
+                    ChoiceType::String,
+                    ChoiceValue::String("hello".to_string()),
+                    ChoiceConstraints::String(StringConstraints {
+                        intervals: vec![(0, 0x10FFFF)],
+                        min_size: 0,
+                        max_size: 100,
+                    }),
+                    false,
+                );
+                data.record_choice(
+                    ChoiceType::Bytes,
+                    ChoiceValue::Bytes(vec![1, 2, 3]),
+                    ChoiceConstraints::Bytes(BytesConstraints {
+                        min_size: 0,
+                        max_size: 100,
+                    }),
+                    false,
+                );
+                // Also a forced node to exercise the was_forced continue branch (lines 173-175)
+                data.record_choice(
+                    ChoiceType::Integer,
+                    ChoiceValue::Integer(99),
+                    ChoiceConstraints::Integer(IntegerConstraints {
+                        min_value: Some(99),
+                        max_value: Some(99),
+                        weights: None,
+                        shrink_towards: 99,
+                    }),
+                    true, // was_forced = true
+                );
+                data.mark_interesting(Some("shrink-test"));
+            }),
+            10,
+            RunnerSettings {
+                max_examples: 1,
+                ..Default::default()
+            },
+            None,
+        );
+        runner.run();
+        // The interesting example should have been found and the shrink loop executed.
+        assert!(!runner.interesting_examples.is_empty());
+        // The runner should have completed normally.
+        assert_eq!(runner.exit_reason, Some(ExitReason::Finished));
+    }
 }

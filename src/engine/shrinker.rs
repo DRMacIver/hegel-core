@@ -210,6 +210,19 @@ mod tests {
         }
     }
 
+    fn make_result_with_status(nodes: Vec<ChoiceNode>, status: Status) -> ConjectureResult {
+        let choices = nodes.iter().map(|n| n.value.clone()).collect();
+        ConjectureResult {
+            status,
+            interesting_origin: None,
+            nodes,
+            choices,
+            target_observations: HashMap::new(),
+            spans: Spans::new(),
+            has_discards: false,
+        }
+    }
+
     #[test]
     fn test_sort_key_shorter_is_simpler() {
         let a = make_result(vec![make_int_node(5, 0, 10)]);
@@ -229,6 +242,37 @@ mod tests {
         let a = make_result(vec![make_int_node(5, 0, 10)]);
         let b = make_result(vec![make_int_node(5, 0, 10)]);
         assert_eq!(sort_key_result(&a), sort_key_result(&b));
+    }
+
+    #[test]
+    fn test_sort_key_nodes_shorter_is_simpler() {
+        let a = vec![make_int_node(5, 0, 10)];
+        let b = vec![make_int_node(5, 0, 10), make_int_node(3, 0, 10)];
+        assert!(sort_key_nodes(&a) < sort_key_nodes(&b));
+    }
+
+    #[test]
+    fn test_sort_key_nodes_smaller_index_is_simpler() {
+        let a = vec![make_int_node(0, 0, 10)];
+        let b = vec![make_int_node(5, 0, 10)];
+        assert!(sort_key_nodes(&a) < sort_key_nodes(&b));
+    }
+
+    #[test]
+    fn test_sort_key_nodes_equal() {
+        let a = vec![make_int_node(5, 0, 10)];
+        let b = vec![make_int_node(5, 0, 10)];
+        assert_eq!(sort_key_nodes(&a), sort_key_nodes(&b));
+    }
+
+    #[test]
+    fn test_shrink_pass_new() {
+        let pass = ShrinkPass::new("test_pass");
+        assert_eq!(pass.name, "test_pass");
+        assert_eq!(pass.calls, 0);
+        assert_eq!(pass.misaligned, 0);
+        assert_eq!(pass.shrinks, 0);
+        assert_eq!(pass.deletions, 0);
     }
 
     #[test]
@@ -255,5 +299,173 @@ mod tests {
         let mut shrinker = Shrinker::new(result);
         shrinker.calls = 300;
         assert!(shrinker.check_calls().is_err());
+    }
+
+    // --- consider_new_nodes tests ---
+
+    /// Nodes longer than current shrink target are truncated (line 120-121).
+    #[test]
+    fn test_consider_new_nodes_truncates_longer_input() {
+        // shrink_target has 1 node (value 5)
+        let target_node = make_int_node(5, 0, 10);
+        let initial = make_result(vec![target_node.clone()]);
+        let mut shrinker = Shrinker::new(initial);
+
+        // Provide 3 nodes — they will be truncated to the first 1.
+        // First node matches target (value 5), so after truncation we get
+        // the "same as current" path → Ok(true).
+        let candidates = vec![
+            make_int_node(5, 0, 10),
+            make_int_node(3, 0, 10),
+            make_int_node(1, 0, 10),
+        ];
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> { None };
+        let result = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert!(matches!(result, Ok(true)));
+    }
+
+    /// Nodes shorter than shrink target take the else branch (line 123).
+    #[test]
+    fn test_consider_new_nodes_shorter_nodes_else_branch() {
+        // shrink_target has 2 nodes
+        let initial = make_result(vec![make_int_node(5, 0, 10), make_int_node(3, 0, 10)]);
+        let mut shrinker = Shrinker::new(initial);
+
+        // 1 node is strictly shorter — no truncation needed (else branch).
+        // Node value 0 is simpler than 5 → test_fn is called.
+        let candidates = vec![make_int_node(0, 0, 10)];
+        let mut called = false;
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> {
+            called = true;
+            None
+        };
+        let _ = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert!(called, "test_fn should have been called for a shorter node list");
+    }
+
+    /// When candidates equal current nodes, consider_new_nodes returns Ok(true) (lines 127-134).
+    #[test]
+    fn test_consider_new_nodes_same_as_current_returns_true() {
+        let node = make_int_node(5, 0, 10);
+        let initial = make_result(vec![node.clone()]);
+        let mut shrinker = Shrinker::new(initial);
+
+        let candidates = vec![make_int_node(5, 0, 10)];
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> { None };
+        let result = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert!(matches!(result, Ok(true)));
+    }
+
+    /// When current shrink target is already simpler, consider_new_nodes returns Ok(false) (lines 137-139).
+    #[test]
+    fn test_consider_new_nodes_current_is_simpler_returns_false() {
+        // shrink_target has value 0 (simplest), candidates have value 9 (more complex).
+        let initial = make_result(vec![make_int_node(0, 0, 10)]);
+        let mut shrinker = Shrinker::new(initial);
+
+        let candidates = vec![make_int_node(9, 0, 10)];
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> {
+            panic!("test_fn should not be called when current is simpler");
+        };
+        let result = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert!(matches!(result, Ok(false)));
+    }
+
+    /// When a candidate node violates its own constraints, consider_new_nodes returns Ok(false) (lines 142-147).
+    #[test]
+    fn test_consider_new_nodes_unpermitted_choice_returns_false() {
+        // shrink_target has a large value; candidates have a value outside its own constraints.
+        let initial = make_result(vec![make_int_node(9, 0, 10)]);
+        let mut shrinker = Shrinker::new(initial);
+
+        // Node claims its value is 15 but max is 10 — not permitted.
+        let bad_node = ChoiceNode {
+            choice_type: ChoiceType::Integer,
+            value: ChoiceValue::Integer(15),
+            constraints: ChoiceConstraints::Integer(IntegerConstraints {
+                min_value: Some(0),
+                max_value: Some(10),
+                weights: None,
+                shrink_towards: 0,
+            }),
+            was_forced: false,
+            index: Some(0),
+        };
+        let candidates = vec![bad_node];
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> {
+            panic!("test_fn should not be called for unpermitted choice");
+        };
+        let result = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert!(matches!(result, Ok(false)));
+    }
+
+    /// When test_fn returns Some with a better result, incorporate_test_data updates shrink target (lines 150-176).
+    #[test]
+    fn test_consider_new_nodes_accepts_better_result() {
+        // shrink_target has value 9 (complex)
+        let initial = make_result(vec![make_int_node(9, 0, 10)]);
+        let mut shrinker = Shrinker::new(initial);
+        assert_eq!(shrinker.shrinks, 0);
+
+        // candidates propose value 1 (simpler than 9)
+        let candidates = vec![make_int_node(1, 0, 10)];
+        let simpler = make_result(vec![make_int_node(1, 0, 10)]);
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> {
+            Some(simpler.clone())
+        };
+        let result = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert!(result.is_ok());
+        // shrink_target should have been updated
+        assert_eq!(shrinker.shrinks, 1);
+        assert_eq!(shrinker.calls_at_last_shrink, 1);
+    }
+
+    /// When test_fn returns Some but the result is not an improvement, shrink_target is unchanged (lines 162-168).
+    #[test]
+    fn test_consider_new_nodes_rejects_worse_result() {
+        // shrink_target has value 1 (simple)
+        let initial = make_result(vec![make_int_node(1, 0, 10)]);
+        let mut shrinker = Shrinker::new(initial);
+
+        // candidates propose value 3 (more complex than 1)
+        let candidates = vec![make_int_node(3, 0, 10)];
+        let worse = make_result(vec![make_int_node(3, 0, 10)]);
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> {
+            Some(worse.clone())
+        };
+        let _ = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert_eq!(shrinker.shrinks, 0, "no shrink should occur for a worse result");
+    }
+
+    /// incorporate_test_data skips results with status below Valid (lines 162-165).
+    #[test]
+    fn test_consider_new_nodes_ignores_invalid_status() {
+        // shrink_target has value 9
+        let initial = make_result(vec![make_int_node(9, 0, 10)]);
+        let mut shrinker = Shrinker::new(initial);
+
+        // candidates propose value 1 but test_fn returns an Invalid result
+        let candidates = vec![make_int_node(1, 0, 10)];
+        let invalid_result = make_result_with_status(vec![make_int_node(1, 0, 10)], Status::Invalid);
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> {
+            Some(invalid_result.clone())
+        };
+        let _ = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert_eq!(shrinker.shrinks, 0, "Invalid status should be ignored");
+    }
+
+    /// check_calls triggers StopShrinking when stall limit is reached during consider_new_nodes (lines 157-159).
+    #[test]
+    fn test_consider_new_nodes_stop_shrinking_when_stalled() {
+        let initial = make_result(vec![make_int_node(9, 0, 10)]);
+        let mut shrinker = Shrinker::new(initial);
+        // Artificially put calls just at the stall threshold
+        shrinker.calls = 199;
+        shrinker.calls_at_last_shrink = 0; // stall = 199, adding one call makes it 200
+
+        let candidates = vec![make_int_node(1, 0, 10)];
+        let mut test_fn = |_: &[ChoiceValue]| -> Option<ConjectureResult> { None };
+        let result = shrinker.consider_new_nodes(&candidates, &mut test_fn);
+        assert!(result.is_err(), "should return StopShrinking after hitting max_stall");
     }
 }
