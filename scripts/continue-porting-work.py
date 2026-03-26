@@ -227,21 +227,14 @@ is complete, say so.
 
 
 def _format_tool_input(name: str, inp: dict) -> str:
-    if name == "Bash":
-        return inp.get("command", str(inp))
-    if name == "Read":
-        return inp.get("file_path", str(inp))
+    # Write content is the only thing worth summarising rather than
+    # printing in full — it can be thousands of lines of generated code.
     if name == "Write":
         path = inp.get("file_path", "")
         content = inp.get("content", "")
-        return f"{path} ({len(content)} chars)"
-    if name == "Edit":
-        path = inp.get("file_path", "")
-        old = inp.get("old_string", "")
-        return f"{path}: {old[:80]}..."
-    if name in ("Grep", "Glob"):
-        return inp.get("pattern", str(inp))
-    return json.dumps(inp)[:200]
+        return f"{path} ({len(content)} chars)\n{_truncate_output(content, 60)}"
+    # Everything else: print the full JSON so nothing is lost.
+    return json.dumps(inp, indent=2)
 
 
 def _truncate_output(text: str, max_lines: int = 30) -> str:
@@ -355,8 +348,7 @@ async def run_agent(
 
     start = time.time()
     log(role_tag, "Starting...")
-    prompt_preview = prompt[:500] + ("..." if len(prompt) > 500 else "")
-    print(f"  [{role_tag}] PROMPT: {prompt_preview}", flush=True)
+    print(f"  [{role_tag}] PROMPT: {prompt}", flush=True)
     stats.agents_run += 1
 
     try:
