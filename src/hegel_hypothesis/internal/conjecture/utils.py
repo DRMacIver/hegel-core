@@ -400,3 +400,9 @@ def _p_continue_to_avg(p_continue: float, max_size: int | float) -> float:
     if p_continue >= 1:
         return max_size
     return (1.0 / (1 - p_continue) - 1) * (1 - p_continue**max_size)
+
+
+try:
+    from hegel_core_rs import calc_p_continue as _calc_p_continue
+except ImportError:
+    pass

@@ -27,8 +27,15 @@ fn combine_labels(labels: Vec<u64>) -> u64 {
     label
 }
 
+/// Calculate p_continue for a collection with the given desired average and max size.
+#[pyfunction]
+fn calc_p_continue(desired_avg: f64, max_size: f64) -> f64 {
+    utils::calc_p_continue(desired_avg, max_size)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(calc_label_from_name, m)?)?;
     m.add_function(wrap_pyfunction!(combine_labels, m)?)?;
+    m.add_function(wrap_pyfunction!(calc_p_continue, m)?)?;
     Ok(())
 }
