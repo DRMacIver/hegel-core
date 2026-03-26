@@ -278,6 +278,13 @@ def check_warnings_only() -> tuple[bool, list[WarningInfo]]:
 
 
 def main() -> int:
+    # Step 0: Clean build artifacts so cargo recompiles everything
+    # and actually emits warnings (cached builds suppress them)
+    subprocess.run(
+        ["cargo", "clean"],
+        capture_output=True, text=True, cwd=str(PROJECT_DIR),
+    )
+
     # Step 1: Check for compile errors and warnings first
     compiled, warnings = check_warnings_only()
     if not compiled:
