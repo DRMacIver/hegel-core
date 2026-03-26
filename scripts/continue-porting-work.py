@@ -182,9 +182,14 @@ When fixing coverage gaps:
   tests are clearly separate from production values.
 - Name tests descriptively — explain what behavior they verify, not just
   what function they call.
-- If code is genuinely unreachable, mark it with unreachable!() so the
-  coverage checker classifies it as allowed.
 - Do NOT suppress coverage or add meaningless tests just to hit numbers.
+
+IMPORTANT: Do NOT claim code is "unreachable" or "effectively unreachable"
+unless you have actually proven it. The Python implementation has 100%
+coverage, so if the Python code is reachable, the Rust code is too. If
+you're not sure how to test something, look at the Hypothesis test suite
+in reference/hypothesis/ — it almost certainly has tests for the same
+code path. Port or adapt those tests.
 
 Do NOT delete Python code until Rust passes all the same tests.
 Do NOT take shortcuts with the shrinker.
@@ -215,8 +220,13 @@ Your output must be a single JSON block (wrapped in ```json ... ```) with:
   "feedback_for_worker": "If verdict is fail, detailed instructions for what to fix"
 }
 
-Be strict about shortcuts and missing tests. Minor style issues are suggestions,
-not failures.
+Be strict about shortcuts and missing tests. In particular, REJECT any change
+that claims code is "unreachable" or "effectively unreachable" without proof.
+The Python implementation has 100% coverage — if the Python path is reachable,
+the Rust path is too. The Hypothesis test suite in reference/hypothesis/ has
+tests for these code paths.
+
+Minor style issues are suggestions, not failures.
 """
 
 SYSTEM_FINAL = """\
