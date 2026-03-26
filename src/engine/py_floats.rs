@@ -33,10 +33,17 @@ fn clamp(lower: f64, value: f64, upper: f64) -> f64 {
     floats::clamp(lower, value, upper)
 }
 
+/// Returns true if the float is negative (including -0.0).
+#[pyfunction]
+fn is_negative(x: f64) -> bool {
+    floats::is_negative(x)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(float_to_lex, m)?)?;
     m.add_function(wrap_pyfunction!(lex_to_float, m)?)?;
     m.add_function(wrap_pyfunction!(sign_aware_lte, m)?)?;
     m.add_function(wrap_pyfunction!(clamp, m)?)?;
+    m.add_function(wrap_pyfunction!(is_negative, m)?)?;
     Ok(())
 }

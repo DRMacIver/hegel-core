@@ -51,13 +51,17 @@ def float_of(x: SupportsFloat, width: Width) -> float:
         return reinterpret_bits(float(x), "!e", "!e")
 
 
-def is_negative(x: SupportsFloat) -> bool:
-    try:
-        return math.copysign(1.0, x) < 0
-    except TypeError:
-        raise TypeError(
-            f"Expected float but got {x!r} of type {type(x).__name__}"
-        ) from None
+try:
+    from hegel_core_rs import is_negative
+except ImportError:
+
+    def is_negative(x: SupportsFloat) -> bool:
+        try:
+            return math.copysign(1.0, x) < 0
+        except TypeError:
+            raise TypeError(
+                f"Expected float but got {x!r} of type {type(x).__name__}"
+            ) from None
 
 
 def count_between_floats(x: float, y: float, width: int = 64) -> int:
