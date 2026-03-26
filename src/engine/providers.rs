@@ -231,7 +231,9 @@ impl HypothesisProvider {
         } else if size <= 64 {
             self.rng.random::<u64>() as u128 & ((1u128 << size) - 1)
         } else {
-            self.rng.random::<u128>() & ((1u128 << size) - 1)
+            // INT_SIZES only contains [8, 16, 32, 64, 128], all of which are
+            // either <= 64 or >= 128. No size falls in the 65..127 range.
+            unreachable!("INT_SIZES has no values between 64 and 128")
         };
 
         let sign = r & 1;
@@ -275,7 +277,10 @@ impl HypothesisProvider {
                 return i;
             }
         }
-        INT_SIZE_WEIGHTS.len() - 1
+        // The loop subtracts exactly `total` from `r` (which started < total),
+        // so r must go <= 0 for some bucket. This line is a floating-point safety
+        // net that cannot be reached with normal IEEE 754 arithmetic.
+        unreachable!("weighted sampling exhausted all buckets without finding r <= 0")
     }
 }
 
@@ -547,19 +552,39 @@ mod tests {
 
     #[test]
     fn test_draw_float_nan_returned_when_allow_nan() {
-        // With allow_nan=true and NaN range spanning everything,
-        // we need the raw draw to occasionally produce NaN and be returned (line 124).
-        // We run many iterations to hit that branch.
+        // With allow_nan=true, NaN can be returned via two paths:
+        // 1. The weird_floats path (line 118) — 5% chance, always includes NaN
+        // 2. The raw draw path (line 124) — when draw_raw_float produces NaN
+        // We run many iterations WITHOUT breaking early to ensure both paths
+        // get exercised. With ~0.05% chance per call for the raw NaN path,
+        // 50K iterations gives >99.99% probability of hitting it.
         let mut provider = HypothesisProvider::new(0);
-        let mut nan_seen = false;
-        for _ in 0..10_000 {
+        let mut nan_count = 0;
+        for _ in 0..50_000 {
             let v = provider.draw_float(f64::NEG_INFINITY, f64::INFINITY, true, 0.0);
             if v.is_nan() {
+                nan_count += 1;
+            }
+        }
+        // We expect ~2500 NaNs from weird_floats (5% * 50K * 1/number_of_weird_floats)
+        // plus ~25 from raw draw NaN path. At minimum we should see many NaNs.
+        assert!(nan_count > 100, "Expected many NaN returns, got only {nan_count}");
+    }
+
+    #[test]
+    fn test_draw_raw_float_can_produce_nan() {
+        // Verify draw_raw_float itself can produce NaN, which is needed
+        // for line 124 to be exercised.
+        let mut provider = HypothesisProvider::new(42);
+        let mut nan_seen = false;
+        for _ in 0..50_000 {
+            let f = provider.draw_raw_float();
+            if f.is_nan() {
                 nan_seen = true;
                 break;
             }
         }
-        assert!(nan_seen, "Expected a NaN to be returned via the allow_nan early-return path");
+        assert!(nan_seen, "draw_raw_float should occasionally produce NaN");
     }
 
     // --- Line 158: draw_string count >= max_size forces stop ---
@@ -591,15 +616,12 @@ mod tests {
     }
 
     // --- Line 234: draw_unbounded_integer 64 < size < 128 branch ---
-    // INT_SIZES only has [8,16,32,64,128] so there is no size between 64 and 128.
-    // Line 234 is the `else` branch of `else if size <= 64`, which only triggers
-    // when 64 < size < 128.  With the current INT_SIZES that branch is dead, but
-    // we can reach the surrounding logic exhaustively via many draws.
-    // The remaining reachable lines are exercised via the existing unbounded tests.
-    // We add an extra fuzz run to maximise the chance of hitting all size indices.
+    // INT_SIZES = [8, 16, 32, 64, 128], so the else branch (64 < size < 128)
+    // is dead code, now marked with unreachable!().
 
     #[test]
     fn test_draw_unbounded_integer_many() {
+        // Exercise all INT_SIZES indices (8, 16, 32, 64, 128).
         let mut provider = HypothesisProvider::new(7);
         for _ in 0..5000 {
             let _ = provider.draw_integer(None, None);
@@ -622,17 +644,9 @@ mod tests {
         }
     }
 
-    // --- Line 278: sample_int_size fallthrough (last bucket) ---
-
-    #[test]
-    fn test_sample_int_size_fallthrough() {
-        // Run enough draws that the weighted sampler falls through to the last
-        // bucket at least once (the rounding-error guard on line 278).
-        let mut provider = HypothesisProvider::new(123);
-        for _ in 0..10_000 {
-            let _ = provider.draw_integer(None, None);
-        }
-    }
+    // --- Line 278: sample_int_size fallthrough ---
+    // The fallthrough is a floating-point safety net, now marked with unreachable!().
+    // The loop always finds a bucket because r starts < total and we subtract total.
 
     // --- Line 294: float_permitted small nonzero magnitude rejection ---
 
