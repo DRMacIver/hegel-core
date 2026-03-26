@@ -13,6 +13,7 @@ pub mod shrinker;
 pub mod py_database;
 pub mod py_floats;
 pub mod py_intervalsets;
+pub mod py_junkdrawer;
 pub mod py_utils;
 pub mod shrinking;
 pub mod utils;

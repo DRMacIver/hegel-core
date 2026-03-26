@@ -87,6 +87,7 @@ method at a time if needed.
 - `sign_aware_lte`, `clamp`, `is_negative` — `hegel_hypothesis.internal.floats`
 - `calc_label_from_name`, `combine_labels` — `hegel_hypothesis.internal.conjecture.utils`
 - `DirectoryBasedExampleDatabase` — `hegel.server` (database import)
+- `bits_to_bytes` — `hegel_hypothesis.internal.conjecture.junkdrawer`
 
 ### Rust engine modules (library code with unit tests):
 - `engine/floats` — IEEE 754, lex encoding (12 tests)

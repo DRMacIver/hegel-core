@@ -6,7 +6,7 @@
 
 use pyo3::prelude::*;
 
-use crate::engine::{py_database, py_floats, py_intervalsets, py_utils};
+use crate::engine::{py_database, py_floats, py_intervalsets, py_junkdrawer, py_utils};
 
 /// Create and register the hegel_core_rs module in the Python interpreter.
 ///
@@ -17,6 +17,7 @@ pub fn register_module(py: Python<'_>) -> PyResult<()> {
     py_database::register(&module)?;
     py_intervalsets::register(&module)?;
     py_floats::register(&module)?;
+    py_junkdrawer::register(&module)?;
     py_utils::register(&module)?;
 
     // Add the module to sys.modules so Python can import it
