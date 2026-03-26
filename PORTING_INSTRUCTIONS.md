@@ -32,6 +32,16 @@ every step:
 **You MUST do this one module at a time.** Do not batch multiple
 modules. Do not skip the testing step. Do not delete code optimistically.
 
+## Granularity: port individual functions/classes, not whole modules
+
+Don't try to port "the shrinker" (1,778 lines) in one step. Instead,
+port `sort_key` (6 lines), validate it, then port `ShrinkPass`, validate
+it, then port individual shrink pass methods one at a time.
+
+The default unit of work is ONE function or ONE class. Sometimes you'll
+need to port several together (e.g., mutually dependent functions), but
+always prefer the smallest self-contained piece.
+
 ## What NOT to do
 
 - **Do NOT delete all Python code and rewrite from scratch.** This was
@@ -45,6 +55,10 @@ modules. Do not skip the testing step. Do not delete code optimistically.
   before removing the Python code.
 - **Do NOT take shortcuts with the shrinker.** A previous porting
   attempt failed specifically because of shrinker shortcuts.
+- **Do NOT skip hegel-rust tests.** Every test in the hegel-rust suite
+  passes against the Python hegel-core. Your Rust code must pass ALL
+  of them too. You do not get to skip tests or claim they are
+  "pre-existing bugs" — they are not.
 
 ## Current state
 

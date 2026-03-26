@@ -80,7 +80,7 @@ fi
 
 # Run the test suite (excluding install error tests, which test the auto-install path
 # that we're bypassing via HEGEL_SERVER_COMMAND)
-cargo test -- --skip test_install_errors --skip test_list_with_wide_gap
+cargo test -- --skip test_install_errors
 
 echo ""
 echo "=== All hegel-rust tests passed! ==="
