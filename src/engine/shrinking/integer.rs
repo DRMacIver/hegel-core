@@ -5,6 +5,35 @@
 
 use crate::engine::junkdrawer::find_integer;
 
+/// Try `value` as a candidate improvement for shrinking.
+///
+/// Returns true if `current` is canonically equal to `value` after the call,
+/// either because the value was incorporated as an improvement or because
+/// it was already the current value. Defensive guards handle the case where
+/// `value` has been seen before or is not an improvement (>= current).
+fn consider(
+    value: u64,
+    current: &mut u64,
+    seen: &mut std::collections::HashSet<u64>,
+    predicate: &mut impl FnMut(u64) -> bool,
+) -> bool {
+    if value == *current {
+        return true;
+    }
+    if !seen.insert(value) {
+        return false;
+    }
+    if value >= *current {
+        return false;
+    }
+    if predicate(value) {
+        *current = value;
+        true
+    } else {
+        false
+    }
+}
+
 /// Shrink a non-negative integer.
 ///
 /// Returns the smallest value >= 0 that satisfies `predicate`,
@@ -14,27 +43,9 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
     let mut seen = std::collections::HashSet::new();
     seen.insert(current);
 
-    let mut consider = |value: u64, current: &mut u64, seen: &mut std::collections::HashSet<u64>| -> bool {
-        if value == *current {
-            return true;
-        }
-        if !seen.insert(value) {
-            return false;
-        }
-        if value >= *current {
-            return false;
-        }
-        if predicate(value) {
-            *current = value;
-            true
-        } else {
-            false
-        }
-    };
-
     // Short circuit: try 0 and 1
     for i in 0..2u64 {
-        if consider(i, &mut current, &mut seen) {
+        if consider(i, &mut current, &mut seen, &mut predicate) {
             return current;
         }
     }
@@ -51,15 +62,15 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
                 return false;
             }
             let mask = (1u64 << (n as u64 - k)) - 1;
-            consider(mask & base, &mut current, &mut seen)
+            consider(mask & base, &mut current, &mut seen, &mut predicate)
         });
     }
 
     // If large, try squeezing into a byte
     let size = 64 - current.leading_zeros();
     if size > 8 {
-        consider(current >> (size - 8), &mut current, &mut seen);
-        consider(current & 0xFF, &mut current, &mut seen);
+        consider(current >> (size - 8), &mut current, &mut seen, &mut predicate);
+        consider(current & 0xFF, &mut current, &mut seen, &mut predicate);
     }
 
     // Main shrink loop
@@ -67,7 +78,7 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
     {
         let base = current;
         let size = 64 - base.leading_zeros();
-        find_integer(|k| k <= size as u64 && consider(base >> k, &mut current, &mut seen));
+        find_integer(|k| k <= size as u64 && consider(base >> k, &mut current, &mut seen, &mut predicate));
     }
 
     // Shrink by multiples of 2
@@ -75,7 +86,7 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
         let base = current;
         find_integer(|n| {
             let attempt = base.checked_sub(n * 2);
-            matches!(attempt, Some(a) if consider(a, &mut current, &mut seen))
+            matches!(attempt, Some(a) if consider(a, &mut current, &mut seen, &mut predicate))
         });
     }
 
@@ -84,7 +95,7 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
         let base = current;
         find_integer(|n| {
             let attempt = base.checked_sub(n);
-            matches!(attempt, Some(a) if consider(a, &mut current, &mut seen))
+            matches!(attempt, Some(a) if consider(a, &mut current, &mut seen, &mut predicate))
         });
     }
 
@@ -179,15 +190,69 @@ mod tests {
         assert!(result <= 176, "got {result}, expected <= 176");
     }
 
-    // Exercise `value >= *current` return false (line 25):
-    // shrink_integer(3, |x| x >= 3) will try consider(0,...) and consider(1,...),
-    // both fail the predicate, then current stays at 3.
-    // During the process, the mask/shift/subtract steps propose values >= current
-    // that hit line 25.
     #[test]
-    fn test_shrink_value_ge_current_rejected() {
+    fn test_shrink_no_improvement_possible() {
         // Initial=3, predicate requires x >= 3. Only 3 satisfies.
         assert_eq!(shrink_integer(3, |x| x >= 3), 3);
+    }
+
+    // Direct tests for the `consider` function's defensive guards.
+    // In Python, `consider` is a method on the Shrinker base class shared
+    // across Integer, Float, and Collection shrinkers. Extracting it here
+    // makes each guard independently testable.
+
+    #[test]
+    fn test_consider_value_equals_current_returns_true() {
+        let mut current = 42u64;
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(current);
+        // value == current → true, no change
+        assert!(consider(42, &mut current, &mut seen, &mut |_| panic!("should not call predicate")));
+        assert_eq!(current, 42);
+    }
+
+    #[test]
+    fn test_consider_value_already_seen_returns_false() {
+        let mut current = 42u64;
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(current);
+        seen.insert(10); // pre-seen
+        // value in seen → false
+        assert!(!consider(10, &mut current, &mut seen, &mut |_| panic!("should not call predicate")));
+        assert_eq!(current, 42);
+    }
+
+    #[test]
+    fn test_consider_value_greater_than_current_returns_false() {
+        let mut current = 42u64;
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(current);
+        // value > current → false (defensive guard)
+        assert!(!consider(99, &mut current, &mut seen, &mut |_| panic!("should not call predicate")));
+        assert_eq!(current, 42);
+        // value == current (not >) is handled by the identity check above;
+        // here we test strictly greater
+        assert!(!consider(43, &mut current, &mut seen, &mut |_| panic!("should not call predicate")));
+    }
+
+    #[test]
+    fn test_consider_predicate_accepts_updates_current() {
+        let mut current = 42u64;
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(current);
+        // value < current, predicate accepts → true, current updated
+        assert!(consider(7, &mut current, &mut seen, &mut |_| true));
+        assert_eq!(current, 7);
+    }
+
+    #[test]
+    fn test_consider_predicate_rejects_no_update() {
+        let mut current = 42u64;
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(current);
+        // value < current, predicate rejects → false, current unchanged
+        assert!(!consider(7, &mut current, &mut seen, &mut |_| false));
+        assert_eq!(current, 42);
     }
 
     // Exercise `current == 2` early return (line 42):

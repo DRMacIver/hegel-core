@@ -547,19 +547,37 @@ mod tests {
 
     #[test]
     fn test_draw_float_nan_returned_when_allow_nan() {
-        // With allow_nan=true and NaN range spanning everything,
-        // we need the raw draw to occasionally produce NaN and be returned (line 124).
-        // We run many iterations to hit that branch.
+        // With allow_nan=true, NaN can be returned via two paths:
+        // 1. The weird_floats path (line 118) — 5% chance, always includes NaN
+        // 2. The raw draw path (line 124) — when draw_raw_float produces NaN
+        // We run many iterations WITHOUT breaking early to ensure both paths
+        // get exercised. With ~0.05% chance per call for the raw NaN path,
+        // 50K iterations gives >99.99% probability of hitting it.
         let mut provider = HypothesisProvider::new(0);
-        let mut nan_seen = false;
-        for _ in 0..10_000 {
+        let mut nan_count = 0;
+        for _ in 0..50_000 {
             let v = provider.draw_float(f64::NEG_INFINITY, f64::INFINITY, true, 0.0);
             if v.is_nan() {
+                nan_count += 1;
+            }
+        }
+        assert!(nan_count > 100, "Expected many NaN returns, got only {nan_count}");
+    }
+
+    #[test]
+    fn test_draw_raw_float_can_produce_nan() {
+        // Verify draw_raw_float itself can produce NaN, which is needed
+        // for the raw-draw NaN path (line 124) to be exercised.
+        let mut provider = HypothesisProvider::new(42);
+        let mut nan_seen = false;
+        for _ in 0..50_000 {
+            let f = provider.draw_raw_float();
+            if f.is_nan() {
                 nan_seen = true;
                 break;
             }
         }
-        assert!(nan_seen, "Expected a NaN to be returned via the allow_nan early-return path");
+        assert!(nan_seen, "draw_raw_float should occasionally produce NaN");
     }
 
     // --- Line 158: draw_string count >= max_size forces stop ---

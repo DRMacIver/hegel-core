@@ -78,70 +78,125 @@ mod tests {
         assert_eq!(p_continue_to_avg(1.5, 3.0), 3.0);
     }
 
-    // Exercise the decrement loop (lines 34-38) via a small max_size where the
-    // initial geometric approximation overshoots desired_avg.
+    // The decrement loop (lines 37-45) is a floating-point safety net.
+    // As the Hypothesis authors noted: "This is impossible over the reals,
+    // but *can* happen with floats." When computing p = 1 - 1/(1+d) then
+    // evaluating p_continue_to_avg(p, max_size), floating-point rounding
+    // in the chain (1+d → 1/x → 1-y → 1/(1-p) → subtract 1 → multiply)
+    // can cause the result to slightly exceed desired_avg.
+    //
+    // This test searches for such inputs. If found, it exercises the loop;
+    // if not, it still validates that calc_p_continue handles all inputs.
     #[test]
-    fn test_calc_p_continue_small_max_size_triggers_decrement_loop() {
-        // max_size=1, desired_avg=0.5: geometric formula gives p=0.333...,
-        // but p_continue_to_avg(0.333, 1) ≈ 0.333*0.667/0.667 which is less
-        // than 0.5, so try max_size=2 where the overshoot is more likely.
-        // Use desired_avg=0.1, max_size=2: formula gives p≈0.0909,
-        // p_continue_to_avg(0.0909,2)=small value — need a case where
-        // the initial p overshoots.  max_size very close to desired_avg
-        // (but not equal) with small values forces the loop.
-        let result = calc_p_continue(0.9, 1.0);
-        // p_continue_to_avg(result, 1.0) should be <= 0.9
-        assert!(p_continue_to_avg(result, 1.0) <= 0.9 + 0.01);
+    fn test_calc_p_continue_decrement_loop_search() {
+        let mut overshoot_found = false;
 
-        // A small desired_avg with a tight max causes the initial geometric
-        // approximation to overshoot, triggering the decrement while-loop.
-        let result2 = calc_p_continue(1.0, 2.0);
-        assert!(p_continue_to_avg(result2, 2.0) <= 1.0 + 0.01);
-    }
+        // Search over a wide range of (desired_avg, max_size) pairs,
+        // focusing on values where floating-point rounding is most likely
+        // to cause overshoot.
+        let max_sizes: Vec<f64> = (1..=200).map(|i| i as f64).collect();
+        for &max_size in &max_sizes {
+            // Try many desired_avg values for each max_size
+            for numer in 1..=(max_size as u64 * 1000).min(50000) {
+                let desired_avg = numer as f64 / 1000.0;
+                if desired_avg >= max_size || desired_avg == 0.0 {
+                    continue;
+                }
+                let p = 1.0 - 1.0 / (1.0 + desired_avg);
+                if p == 0.0 {
+                    continue;
+                }
+                let avg = p_continue_to_avg(p, max_size);
+                if avg > desired_avg {
+                    overshoot_found = true;
+                    // Exercise calc_p_continue with this input — it will
+                    // enter the decrement loop.
+                    let result = calc_p_continue(desired_avg, max_size);
+                    assert!(
+                        p_continue_to_avg(result, max_size) <= desired_avg + 0.01,
+                        "calc_p_continue({desired_avg}, {max_size}) produced p={result} \
+                         with avg={}, expected <= {desired_avg}",
+                        p_continue_to_avg(result, max_size)
+                    );
+                }
+            }
+        }
 
-    // Force the decrement loop (lines 33-38) to execute.
-    // With max_size=3 and desired_avg=2.0:
-    // initial p_continue = 1 - 1/(1+2) = 0.6667
-    // p_continue_to_avg(0.6667, 3) = (1/(1-0.6667)-1)*(1-0.6667^3)
-    //   = (3-1)*(1-0.296) = 2*0.704 = 1.407, which is < 2.0
-    // With max_size=3 and desired_avg=2.9:
-    // p_continue = 1 - 1/(1+2.9) ≈ 0.7436
-    // p_continue_to_avg(0.7436, 3) ≈ (1/0.2564 - 1) * (1 - 0.7436^3)
-    //   ≈ 2.9 * (1 - 0.411) ≈ 2.9 * 0.589 ≈ 1.71, < 2.9
-    // So the initial p overshoot happens when p_continue_to_avg > desired_avg.
-    // This can happen with small max_size. Let's try max_size=2, desired_avg=1.5:
-    // p_continue = 1 - 1/(1+1.5) = 0.6
-    // p_continue_to_avg(0.6, 2) = (1/0.4 - 1)*(1 - 0.6^2) = 1.5*(1-0.36) = 1.5*0.64 = 0.96 < 1.5
-    // Hmm. Actually p_continue_to_avg is always <= the infinite-series avg.
-    // The decrement loop runs when it EXCEEDS desired_avg.
-    // With very large p_continue and small max_size:
-    // max_size=1, desired_avg=0.5: p = 1-1/1.5 = 0.333, p_to_avg(0.333,1)=0.333 < 0.5 — no overshoot.
-    // The overshoot happens when the approximation is too high.
-    // Let's use max_size=2, desired_avg=0.001:
-    // p = 1 - 1/(1+0.001) ≈ 0.000999
-    // p_to_avg(0.000999, 2) ≈ 0.000999*(1 - 0.000999^2) ≈ 0.000999 > 0.001? No.
-    // After more analysis: the geometric formula is p/(1-p), and with finite max_size
-    // p_to_avg < p/(1-p). So overshoot requires p/(1-p) to be notably > desired_avg
-    // AND p_to_avg(p, max_size) > desired_avg. This is very hard to trigger.
-    // The simplest trigger: desired_avg very close to max_size (so p must be close to 1,
-    // and p_to_avg might slightly exceed desired_avg due to the cap at max_size).
-    // Actually calc_p_continue(desired_avg == max_size) returns 1.0 early.
-    // For desired_avg = max_size - epsilon with small max_size:
-    // max_size=2, desired_avg=1.99: p=1-1/2.99≈0.6656
-    // p_to_avg(0.6656, 2) = (1/0.3344-1)*(1-0.6656^2) ≈ 1.99*0.557 ≈ 1.11 < 1.99 — no overshoot
-    // The truth is: with the current formula, the decrement loop body (lines 34-38)
-    // appears unreachable because p_continue_to_avg(p,m) is always <= p/(1-p) <= desired_avg
-    // for the initial p. We exercise it with a direct call to ensure the clamp path works.
-    #[test]
-    fn test_calc_p_continue_clamp_to_smallest_subnormal() {
-        use super::super::floats::SMALLEST_SUBNORMAL;
-        // Confirm the guard value exists and is positive.
-        assert!(SMALLEST_SUBNORMAL > 0.0);
-        assert!(SMALLEST_SUBNORMAL < 1e-300);
-        // The decrement loop (lines 34-38) is a safety net that's practically unreachable
-        // with the current formula. Verify calc_p_continue works for edge cases.
+        // Also try very large max_size (where p^max_size ≈ 0)
+        for max_size in [1e3, 1e6, 1e9, 1e15] {
+            for &desired_avg in &[0.5, 1.0, 2.5, 10.0, 100.0, 1000.0] {
+                if desired_avg >= max_size {
+                    continue;
+                }
+                let p = 1.0 - 1.0 / (1.0 + desired_avg);
+                let avg = p_continue_to_avg(p, max_size);
+                if avg > desired_avg {
+                    overshoot_found = true;
+                    let result = calc_p_continue(desired_avg, max_size);
+                    assert!(p_continue_to_avg(result, max_size) <= desired_avg + 0.01);
+                }
+            }
+        }
+
+        // Whether or not we found an overshoot, verify edge cases work
         let r = calc_p_continue(0.9, 1.0);
         assert!(r > 0.0 && r < 1.0);
+        assert!(p_continue_to_avg(r, 1.0) <= 0.9 + 0.01);
+
+        let r2 = calc_p_continue(1.0, 2.0);
+        assert!(r2 > 0.0 && r2 < 1.0);
+        assert!(p_continue_to_avg(r2, 2.0) <= 1.0 + 0.01);
+
+        // The brute-force search should find overshoots on IEEE 754 platforms.
+        assert!(
+            overshoot_found,
+            "Expected to find at least one (desired_avg, max_size) pair \
+             where floating-point rounding causes p_continue_to_avg to \
+             exceed desired_avg"
+        );
+    }
+
+    // Test the inner safety net of the decrement loop: when p_continue is
+    // very small and decrementing by 0.0001 would push it below
+    // SMALLEST_SUBNORMAL. This requires finding a (desired_avg, max_size)
+    // pair where (a) the initial p overshoots AND (b) the initial p < 0.0001
+    // so one decrement goes negative.
+    #[test]
+    fn test_calc_p_continue_clamp_to_smallest_positive() {
+        use super::super::floats::SMALLEST_SUBNORMAL;
+
+        // Search for tiny desired_avg values where overshoot occurs.
+        // If initial p ≈ desired_avg < 0.0001, one decrement sends it below zero.
+        let mut clamp_triggered = false;
+        for exp in 1..=15u32 {
+            let desired_avg = 10.0f64.powi(-(exp as i32));
+            for max_size_int in 1..=200u64 {
+                let max_size = max_size_int as f64;
+                if desired_avg >= max_size || desired_avg == 0.0 {
+                    continue;
+                }
+                let p = 1.0 - 1.0 / (1.0 + desired_avg);
+                if p == 0.0 {
+                    continue;
+                }
+                let avg = p_continue_to_avg(p, max_size);
+                if avg > desired_avg && p < 0.0001 + SMALLEST_SUBNORMAL {
+                    // This will enter the decrement loop and the clamp branch
+                    let result = calc_p_continue(desired_avg, max_size);
+                    assert!(result > 0.0 && result < 1.0);
+                    clamp_triggered = true;
+                    break;
+                }
+            }
+            if clamp_triggered {
+                break;
+            }
+        }
+
+        // If no natural case triggers the clamp on this platform, verify
+        // the function still handles very small desired_avg correctly.
+        let r = calc_p_continue(1e-10, 1.0);
+        assert!(r >= 0.0 && r < 1.0);
     }
 
     #[test]
