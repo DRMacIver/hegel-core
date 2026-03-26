@@ -50,6 +50,23 @@ pub fn clamp(lower: f64, value: f64, upper: f64) -> f64 {
     value
 }
 
+/// Count the number of distinct IEEE 754 f64 values in [x, y].
+/// Assumes x <= y (using normal float ordering).
+pub fn count_between_floats(x: f64, y: f64) -> u64 {
+    if is_negative(x) {
+        if is_negative(y) {
+            // Both negative: higher magnitude (x) has larger int repr
+            float_to_int(x) - float_to_int(y) + 1
+        } else {
+            // Spans zero: count negatives + count non-negatives
+            count_between_floats(x, -0.0_f64) + count_between_floats(0.0_f64, y)
+        }
+    } else {
+        // Both non-negative
+        float_to_int(y) - float_to_int(x) + 1
+    }
+}
+
 /// IEEE 754 nextUp: the smallest float strictly greater than `value`.
 pub fn next_up(value: f64) -> f64 {
     if value.is_nan() || (value.is_infinite() && value > 0.0) {
@@ -328,6 +345,49 @@ mod tests {
         assert_eq!(reverse_bits(1, 8), 0x80);
         assert_eq!(reverse_bits(0xFF, 8), 0xFF);
         assert_eq!(reverse_bits(0, 8), 0);
+    }
+
+    #[test]
+    fn test_count_between_floats_same() {
+        assert_eq!(count_between_floats(1.0, 1.0), 1);
+        assert_eq!(count_between_floats(0.0, 0.0), 1);
+        assert_eq!(count_between_floats(-0.0, -0.0), 1);
+    }
+
+    #[test]
+    fn test_count_between_floats_zero_crossing() {
+        // -0.0 to 0.0 should be 2 (they are distinct floats)
+        assert_eq!(count_between_floats(-0.0_f64, 0.0_f64), 2);
+    }
+
+    #[test]
+    fn test_count_between_floats_positive() {
+        // 0.0 to next_up(0.0) = 2
+        assert_eq!(count_between_floats(0.0, next_up(0.0)), 2);
+    }
+
+    #[test]
+    fn test_count_between_floats_negative() {
+        // next_down(-0.0) is -SMALLEST_SUBNORMAL, so range has 2 values
+        assert_eq!(count_between_floats(next_down(-0.0_f64), -0.0_f64), 2);
+    }
+
+    #[test]
+    fn test_count_between_floats_symmetric() {
+        // -1.0 to 1.0 should equal count(-1.0, -0.0) + count(0.0, 1.0)
+        let full = count_between_floats(-1.0, 1.0);
+        let neg = count_between_floats(-1.0, -0.0_f64);
+        let pos = count_between_floats(0.0, 1.0);
+        assert_eq!(full, neg + pos);
+    }
+
+    #[test]
+    fn test_count_between_floats_both_negative() {
+        // Both negative: -2.0 to -1.0
+        let count = count_between_floats(-2.0, -1.0);
+        assert!(count > 1);
+        // Should equal count(1.0, 2.0) by symmetry of IEEE 754
+        assert_eq!(count, count_between_floats(1.0, 2.0));
     }
 
     #[test]

@@ -64,18 +64,30 @@ except ImportError:
             ) from None
 
 
-def count_between_floats(x: float, y: float, width: int = 64) -> int:
+def _count_between_floats_python(x: float, y: float, width: int = 64) -> int:
     assert x <= y
     if is_negative(x):
         if is_negative(y):
             return float_to_int(x, width) - float_to_int(y, width) + 1
         else:
-            return count_between_floats(x, -0.0, width) + count_between_floats(
-                0.0, y, width
-            )
+            return _count_between_floats_python(
+                x, -0.0, width
+            ) + _count_between_floats_python(0.0, y, width)
     else:
         assert not is_negative(y)
         return float_to_int(y, width) - float_to_int(x, width) + 1
+
+
+try:
+    from hegel_core_rs import count_between_floats as _count_between_floats_rust
+
+    def count_between_floats(x: float, y: float, width: int = 64) -> int:
+        if width == 64:
+            return _count_between_floats_rust(x, y)
+        return _count_between_floats_python(x, y, width)
+
+except ImportError:
+    count_between_floats = _count_between_floats_python
 
 
 try:

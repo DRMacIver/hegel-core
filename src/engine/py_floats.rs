@@ -63,6 +63,12 @@ fn int_to_float(value: u64) -> f64 {
     floats::int_to_float(value)
 }
 
+/// Count the number of distinct IEEE 754 f64 values in [x, y].
+#[pyfunction]
+fn count_between_floats(x: f64, y: f64) -> u64 {
+    floats::count_between_floats(x, y)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(float_to_lex, m)?)?;
     m.add_function(wrap_pyfunction!(lex_to_float, m)?)?;
@@ -73,5 +79,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(next_down, m)?)?;
     m.add_function(wrap_pyfunction!(float_to_int, m)?)?;
     m.add_function(wrap_pyfunction!(int_to_float, m)?)?;
+    m.add_function(wrap_pyfunction!(count_between_floats, m)?)?;
     Ok(())
 }
