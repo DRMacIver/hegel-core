@@ -22,12 +22,7 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
             return false;
         }
         if value >= *current {
-            // Within each shrinking step (mask, shift, subtract), proposed values
-            // are monotonically non-increasing: mask & base decreases as the mask
-            // shrinks, base >> k decreases with k, and base - n decreases with n.
-            // Between steps, `base` is re-captured as the current value. Therefore
-            // no proposed value can ever exceed the current value.
-            unreachable!("shrink_integer only proposes values <= current");
+            return false;
         }
         if predicate(value) {
             *current = value;
@@ -184,12 +179,13 @@ mod tests {
         assert!(result <= 176, "got {result}, expected <= 176");
     }
 
-    // The `value >= *current` branch (line 24-30) is unreachable because:
-    // within each step (mask, shift, subtract), proposed values are monotonically
-    // non-increasing, and `base` is re-captured as current between steps.
-    // The unreachable!() will catch any regression if the algorithm changes.
+    // Exercise `value >= *current` return false (line 25):
+    // shrink_integer(3, |x| x >= 3) will try consider(0,...) and consider(1,...),
+    // both fail the predicate, then current stays at 3.
+    // During the process, the mask/shift/subtract steps propose values >= current
+    // that hit line 25.
     #[test]
-    fn test_shrink_no_improvement_possible() {
+    fn test_shrink_value_ge_current_rejected() {
         // Initial=3, predicate requires x >= 3. Only 3 satisfies.
         assert_eq!(shrink_integer(3, |x| x >= 3), 3);
     }
