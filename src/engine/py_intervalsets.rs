@@ -4,7 +4,7 @@
 //! hegel_hypothesis.internal.intervalsets.IntervalSet.
 
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyModule, PyTuple, PyType};
 
 use crate::engine::intervalsets::IntervalSet;
 
@@ -17,10 +17,21 @@ pub struct PyIntervalSet {
 #[pymethods]
 impl PyIntervalSet {
     #[new]
-    fn new(intervals: Vec<(u32, u32)>) -> Self {
+    #[pyo3(signature = (intervals=None))]
+    fn new(intervals: Option<Vec<(u32, u32)>>) -> Self {
         Self {
-            inner: IntervalSet::new(intervals),
+            inner: IntervalSet::new(intervals.unwrap_or_default()),
         }
+    }
+
+    #[classmethod]
+    fn from_string(_cls: &Bound<'_, PyType>, s: &str) -> Self {
+        let mut codepoints: Vec<u32> = s.chars().map(|c| c as u32).collect();
+        codepoints.sort();
+        let intervals: Vec<(u32, u32)> = codepoints.iter().map(|&c| (c, c)).collect();
+        let iset = IntervalSet::new(intervals);
+        let merged = iset.union(&iset);
+        Self { inner: merged }
     }
 
     fn __len__(&self) -> usize {
@@ -120,10 +131,10 @@ impl PyIntervalSet {
         Ok(self.inner.index_from_char_in_shrink_order(ch))
     }
 
-    /// Python property: intervals as tuple of tuples.
+    /// Python property: intervals as tuple of tuples (must be hashable for use as dict key).
     #[getter]
-    fn intervals(&self) -> Vec<(u32, u32)> {
-        self.inner.intervals.clone()
+    fn intervals<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.inner.intervals.iter().copied())
     }
 
     /// Python property: size (same as __len__).
