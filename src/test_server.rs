@@ -274,3 +274,561 @@ fn cbor_get_u32(value: &ciborium::Value, key: &str) -> Option<u32> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+    use std::io::{Read as _, Write as _};
+    use crate::protocol::packet::{read_packet, write_packet, Packet};
+
+    const HANDSHAKE_STRING: &[u8] = b"hegel_handshake_start";
+
+    // ---- CBOR helper unit tests ----
+
+    #[test]
+    fn test_cbor_get_str_present() {
+        let map = ciborium::Value::Map(vec![
+            (
+                ciborium::Value::Text("command".to_string()),
+                ciborium::Value::Text("generate".to_string()),
+            ),
+        ]);
+        assert_eq!(cbor_get_str(&map, "command"), Some("generate"));
+    }
+
+    #[test]
+    fn test_cbor_get_str_missing_key() {
+        let map = ciborium::Value::Map(vec![
+            (
+                ciborium::Value::Text("command".to_string()),
+                ciborium::Value::Text("generate".to_string()),
+            ),
+        ]);
+        assert_eq!(cbor_get_str(&map, "nonexistent"), None);
+    }
+
+    #[test]
+    fn test_cbor_get_str_wrong_value_type() {
+        let map = ciborium::Value::Map(vec![
+            (
+                ciborium::Value::Text("count".to_string()),
+                ciborium::Value::Integer(42.into()),
+            ),
+        ]);
+        assert_eq!(cbor_get_str(&map, "count"), None);
+    }
+
+    #[test]
+    fn test_cbor_get_str_not_a_map() {
+        let value = ciborium::Value::Text("just-a-string".to_string());
+        assert_eq!(cbor_get_str(&value, "anything"), None);
+    }
+
+    #[test]
+    fn test_cbor_get_u32_present() {
+        let map = ciborium::Value::Map(vec![
+            (
+                ciborium::Value::Text("channel_id".to_string()),
+                ciborium::Value::Integer(42.into()),
+            ),
+        ]);
+        assert_eq!(cbor_get_u32(&map, "channel_id"), Some(42));
+    }
+
+    #[test]
+    fn test_cbor_get_u32_missing_key() {
+        let map = ciborium::Value::Map(vec![
+            (
+                ciborium::Value::Text("channel_id".to_string()),
+                ciborium::Value::Integer(7.into()),
+            ),
+        ]);
+        assert_eq!(cbor_get_u32(&map, "other_key"), None);
+    }
+
+    #[test]
+    fn test_cbor_get_u32_wrong_value_type() {
+        let map = ciborium::Value::Map(vec![
+            (
+                ciborium::Value::Text("channel_id".to_string()),
+                ciborium::Value::Text("not-a-number".to_string()),
+            ),
+        ]);
+        assert_eq!(cbor_get_u32(&map, "channel_id"), None);
+    }
+
+    #[test]
+    fn test_cbor_get_u32_not_a_map() {
+        let value = ciborium::Value::Integer(99.into());
+        assert_eq!(cbor_get_u32(&value, "anything"), None);
+    }
+
+    // ---- Integration tests for test_server modes ----
+
+    fn socket_pair() -> (Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>,
+                         Box<dyn std::io::Read + Send>, Box<dyn std::io::Write + Send>) {
+        let (a, b) = UnixStream::pair().unwrap();
+        let a_clone = a.try_clone().unwrap();
+        let b_clone = b.try_clone().unwrap();
+        (
+            Box::new(a) as Box<dyn std::io::Read + Send>,
+            Box::new(a_clone) as Box<dyn std::io::Write + Send>,
+            Box::new(b) as Box<dyn std::io::Read + Send>,
+            Box::new(b_clone) as Box<dyn std::io::Write + Send>,
+        )
+    }
+
+    fn do_client_handshake(
+        client_writer: &mut dyn std::io::Write,
+        client_reader: &mut dyn std::io::Read,
+    ) {
+        write_packet(
+            client_writer,
+            &Packet {
+                channel_id: 0,
+                message_id: 1,
+                is_reply: false,
+                payload: HANDSHAKE_STRING.to_vec(),
+            },
+        ).unwrap();
+
+        let reply = read_packet(client_reader).unwrap();
+        assert!(reply.is_reply);
+        assert!(String::from_utf8_lossy(&reply.payload).starts_with("Hegel/"));
+    }
+
+    fn read_cbor_from_server(client_reader: &mut dyn std::io::Read) -> (Packet, ciborium::Value) {
+        let packet = read_packet(client_reader).unwrap();
+        let value: ciborium::Value = ciborium::from_reader(&packet.payload[..]).unwrap();
+        (packet, value)
+    }
+
+    fn send_cbor_reply(
+        client_writer: &mut dyn std::io::Write,
+        channel_id: u32,
+        message_id: u32,
+        value: &ciborium::Value,
+    ) {
+        let mut bytes = Vec::new();
+        ciborium::into_writer(value, &mut bytes).unwrap();
+        write_packet(
+            client_writer,
+            &Packet {
+                channel_id,
+                message_id,
+                is_reply: true,
+                payload: bytes,
+            },
+        ).unwrap();
+    }
+
+    fn send_cbor_request(
+        client_writer: &mut dyn std::io::Write,
+        channel_id: u32,
+        message_id: u32,
+        value: &ciborium::Value,
+    ) {
+        let mut bytes = Vec::new();
+        ciborium::into_writer(value, &mut bytes).unwrap();
+        write_packet(
+            client_writer,
+            &Packet {
+                channel_id,
+                message_id,
+                is_reply: false,
+                payload: bytes,
+            },
+        ).unwrap();
+    }
+
+    /// Perform the client side of run_test: send run_test command on control channel,
+    /// get back the test channel id.
+    fn client_run_test(
+        client_writer: &mut dyn std::io::Write,
+        client_reader: &mut dyn std::io::Read,
+        test_channel_id: u32,
+    ) {
+        // Server sends run_test event on control channel - wait for it
+        // Actually, server reads run_test from control. Client must SEND run_test.
+        let cmd = ciborium::Value::Map(vec![
+            (
+                ciborium::Value::Text("command".to_string()),
+                ciborium::Value::Text("run_test".to_string()),
+            ),
+            (
+                ciborium::Value::Text("channel_id".to_string()),
+                ciborium::Value::Integer(test_channel_id.into()),
+            ),
+        ]);
+        send_cbor_request(client_writer, 0, 2, &cmd);
+
+        // Read the reply
+        let reply = read_packet(client_reader).unwrap();
+        assert!(reply.is_reply);
+    }
+
+    /// Read test_case event from server on the test channel
+    fn client_read_test_case(client_reader: &mut dyn std::io::Read) -> (u32, u32) {
+        let (packet, value) = read_cbor_from_server(client_reader);
+        let event = cbor_get_str(&value, "event").unwrap();
+        assert_eq!(event, "test_case");
+        let data_channel_id = cbor_get_u32(&value, "channel_id").unwrap();
+        // Reply to the test_case event
+        (packet.channel_id, data_channel_id)
+    }
+
+    fn reply_to_test_case(
+        client_writer: &mut dyn std::io::Write,
+        test_channel_id: u32,
+        message_id: u32,
+    ) {
+        let result = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("result".to_string()), ciborium::Value::Null),
+        ]);
+        send_cbor_reply(client_writer, test_channel_id, message_id, &result);
+    }
+
+    #[test]
+    fn test_mode_empty_test() {
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+
+        let handle = std::thread::spawn(move || {
+            let mut conn = Connection::new(server_reader, server_writer, Some("TestServer".to_string()));
+            run_test_server(&mut conn, "empty_test");
+        });
+
+        do_client_handshake(&mut *client_writer, &mut *client_reader);
+
+        // Send run_test command
+        client_run_test(&mut *client_writer, &mut *client_reader, 1);
+
+        // Server should send test_done
+        let (packet, value) = read_cbor_from_server(&mut *client_reader);
+        assert_eq!(cbor_get_str(&value, "event"), Some("test_done"));
+        // Reply to test_done
+        reply_to_test_case(&mut *client_writer, packet.channel_id, packet.message_id);
+
+        // Drop client side to let server close
+        drop(client_writer);
+        drop(client_reader);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_mode_stop_test_on_generate() {
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+
+        let handle = std::thread::spawn(move || {
+            let mut conn = Connection::new(server_reader, server_writer, Some("TestServer".to_string()));
+            run_test_server(&mut conn, "stop_test_on_generate");
+        });
+
+        do_client_handshake(&mut *client_writer, &mut *client_reader);
+        client_run_test(&mut *client_writer, &mut *client_reader, 1);
+
+        // First test_case event
+        let (tc_packet, _tc_value) = read_cbor_from_server(&mut *client_reader);
+        let test_ch = tc_packet.channel_id;
+        let data_ch_1 = cbor_get_u32(&_tc_value, "channel_id").unwrap();
+        reply_to_test_case(&mut *client_writer, test_ch, tc_packet.message_id);
+
+        // Server sends generate on data_channel_1 - client replies with generate command
+        let generate_cmd = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("generate".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch_1, 1, &generate_cmd);
+
+        // Server replies to generate
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+
+        // Client sends mark_complete
+        let mc_cmd = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("mark_complete".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch_1, 2, &mc_cmd);
+
+        // Server replies to mark_complete
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+
+        // Server closes data_channel_1 (close packet)
+        let _close = read_packet(&mut *client_reader).unwrap();
+
+        // Second test_case event
+        let (tc_packet2, tc_value2) = read_cbor_from_server(&mut *client_reader);
+        let data_ch_2 = cbor_get_u32(&tc_value2, "channel_id").unwrap();
+        reply_to_test_case(&mut *client_writer, tc_packet2.channel_id, tc_packet2.message_id);
+
+        // Client sends generate on data_channel_2
+        let generate_cmd2 = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("generate".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch_2, 1, &generate_cmd2);
+
+        // Server replies with StopTest error
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+        let reply_value: ciborium::Value = ciborium::from_reader(&reply.payload[..]).unwrap();
+        assert_eq!(cbor_get_str(&reply_value, "error"), Some("StopTest"));
+
+        // Server closes data_channel_2
+        let _close2 = read_packet(&mut *client_reader).unwrap();
+
+        // Server sends test_done
+        let (td_packet, td_value) = read_cbor_from_server(&mut *client_reader);
+        assert_eq!(cbor_get_str(&td_value, "event"), Some("test_done"));
+        reply_to_test_case(&mut *client_writer, td_packet.channel_id, td_packet.message_id);
+
+        drop(client_writer);
+        drop(client_reader);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_mode_stop_test_on_mark_complete() {
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+
+        let handle = std::thread::spawn(move || {
+            let mut conn = Connection::new(server_reader, server_writer, Some("TestServer".to_string()));
+            run_test_server(&mut conn, "stop_test_on_mark_complete");
+        });
+
+        do_client_handshake(&mut *client_writer, &mut *client_reader);
+        client_run_test(&mut *client_writer, &mut *client_reader, 1);
+
+        // test_case event
+        let (tc_packet, tc_value) = read_cbor_from_server(&mut *client_reader);
+        let test_ch = tc_packet.channel_id;
+        let data_ch = cbor_get_u32(&tc_value, "channel_id").unwrap();
+        reply_to_test_case(&mut *client_writer, test_ch, tc_packet.message_id);
+
+        // Client sends generate
+        let gen_cmd = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("generate".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 1, &gen_cmd);
+
+        // Server replies to generate
+        let _reply = read_packet(&mut *client_reader).unwrap();
+
+        // Client sends mark_complete
+        let mc = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("mark_complete".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 2, &mc);
+
+        // Server replies with StopTest error
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+        let reply_value: ciborium::Value = ciborium::from_reader(&reply.payload[..]).unwrap();
+        assert_eq!(cbor_get_str(&reply_value, "error"), Some("StopTest"));
+
+        // Server closes data channel
+        let _close = read_packet(&mut *client_reader).unwrap();
+
+        // Server sends test_done
+        let (td_packet, td_value) = read_cbor_from_server(&mut *client_reader);
+        assert_eq!(cbor_get_str(&td_value, "event"), Some("test_done"));
+        reply_to_test_case(&mut *client_writer, td_packet.channel_id, td_packet.message_id);
+
+        drop(client_writer);
+        drop(client_reader);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_mode_stop_test_on_collection_more() {
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+
+        let handle = std::thread::spawn(move || {
+            let mut conn = Connection::new(server_reader, server_writer, Some("TestServer".to_string()));
+            run_test_server(&mut conn, "stop_test_on_collection_more");
+        });
+
+        do_client_handshake(&mut *client_writer, &mut *client_reader);
+        client_run_test(&mut *client_writer, &mut *client_reader, 1);
+
+        // test_case event
+        let (tc_packet, tc_value) = read_cbor_from_server(&mut *client_reader);
+        let test_ch = tc_packet.channel_id;
+        let data_ch = cbor_get_u32(&tc_value, "channel_id").unwrap();
+        reply_to_test_case(&mut *client_writer, test_ch, tc_packet.message_id);
+
+        // Client sends new_collection first (to test the non-stop branch)
+        let new_coll = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("new_collection".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 1, &new_coll);
+
+        // Server replies with collection name
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+
+        // Client sends generate (also a non-stop command)
+        let gen_cmd = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("generate".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 2, &gen_cmd);
+
+        // Server replies with null
+        let _reply = read_packet(&mut *client_reader).unwrap();
+
+        // Client sends collection_more - this should trigger stop
+        let more = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("collection_more".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 3, &more);
+
+        // Server replies with StopTest error
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+        let reply_value: ciborium::Value = ciborium::from_reader(&reply.payload[..]).unwrap();
+        assert_eq!(cbor_get_str(&reply_value, "error"), Some("StopTest"));
+
+        // Server closes data channel
+        let _close = read_packet(&mut *client_reader).unwrap();
+
+        // Server sends test_done
+        let (td_packet, td_value) = read_cbor_from_server(&mut *client_reader);
+        assert_eq!(cbor_get_str(&td_value, "event"), Some("test_done"));
+        reply_to_test_case(&mut *client_writer, td_packet.channel_id, td_packet.message_id);
+
+        drop(client_writer);
+        drop(client_reader);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_mode_stop_test_on_new_collection() {
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+
+        let handle = std::thread::spawn(move || {
+            let mut conn = Connection::new(server_reader, server_writer, Some("TestServer".to_string()));
+            run_test_server(&mut conn, "stop_test_on_new_collection");
+        });
+
+        do_client_handshake(&mut *client_writer, &mut *client_reader);
+        client_run_test(&mut *client_writer, &mut *client_reader, 1);
+
+        // test_case event
+        let (tc_packet, tc_value) = read_cbor_from_server(&mut *client_reader);
+        let test_ch = tc_packet.channel_id;
+        let data_ch = cbor_get_u32(&tc_value, "channel_id").unwrap();
+        reply_to_test_case(&mut *client_writer, test_ch, tc_packet.message_id);
+
+        // Client sends new_collection (this is the stop trigger)
+        let new_coll = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("new_collection".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 1, &new_coll);
+
+        // Server replies with StopTest error
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+        let reply_value: ciborium::Value = ciborium::from_reader(&reply.payload[..]).unwrap();
+        assert_eq!(cbor_get_str(&reply_value, "error"), Some("StopTest"));
+
+        // Server closes data channel
+        let _close = read_packet(&mut *client_reader).unwrap();
+
+        // Server sends test_done
+        let (td_packet, td_value) = read_cbor_from_server(&mut *client_reader);
+        assert_eq!(cbor_get_str(&td_value, "event"), Some("test_done"));
+        reply_to_test_case(&mut *client_writer, td_packet.channel_id, td_packet.message_id);
+
+        drop(client_writer);
+        drop(client_reader);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_mode_error_response() {
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+
+        let handle = std::thread::spawn(move || {
+            let mut conn = Connection::new(server_reader, server_writer, Some("TestServer".to_string()));
+            run_test_server(&mut conn, "error_response");
+        });
+
+        do_client_handshake(&mut *client_writer, &mut *client_reader);
+        client_run_test(&mut *client_writer, &mut *client_reader, 1);
+
+        // test_case event
+        let (tc_packet, tc_value) = read_cbor_from_server(&mut *client_reader);
+        let test_ch = tc_packet.channel_id;
+        let data_ch = cbor_get_u32(&tc_value, "channel_id").unwrap();
+        reply_to_test_case(&mut *client_writer, test_ch, tc_packet.message_id);
+
+        // Client sends generate
+        let gen_cmd = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("generate".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 1, &gen_cmd);
+
+        // Server replies with error
+        let reply = read_packet(&mut *client_reader).unwrap();
+        assert!(reply.is_reply);
+        let reply_value: ciborium::Value = ciborium::from_reader(&reply.payload[..]).unwrap();
+        assert_eq!(cbor_get_str(&reply_value, "error"), Some("Simulated error for testing"));
+
+        // Client sends mark_complete after receiving error
+        let mc = ciborium::Value::Map(vec![
+            (ciborium::Value::Text("command".to_string()), ciborium::Value::Text("mark_complete".to_string())),
+        ]);
+        send_cbor_request(&mut *client_writer, data_ch, 2, &mc);
+
+        // Server replies to mark_complete
+        let _reply = read_packet(&mut *client_reader).unwrap();
+
+        // Server closes data channel
+        let _close = read_packet(&mut *client_reader).unwrap();
+
+        // Server sends test_done
+        let (td_packet, td_value) = read_cbor_from_server(&mut *client_reader);
+        assert_eq!(cbor_get_str(&td_value, "event"), Some("test_done"));
+        reply_to_test_case(&mut *client_writer, td_packet.channel_id, td_packet.message_id);
+
+        drop(client_writer);
+        drop(client_reader);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "Unknown test mode")]
+    fn test_unknown_mode_panics() {
+        let (server_reader, server_writer, _client_reader, _client_writer) = socket_pair();
+        let mut conn = Connection::new(server_reader, server_writer, Some("TestServer".to_string()));
+
+        // Handshake will fail, but unknown mode should panic first
+        // We need to do handshake so run_test_server can get the control channel
+        // Actually, run_test_server calls receive_handshake which will block...
+        // Let's test via a thread that sends a handshake
+        drop(_client_reader);
+        drop(_client_writer);
+
+        // This will fail on handshake, but let's just test the mode dispatch directly
+        // We need a different approach: test the mode match directly
+        // Since run_test_server blocks on handshake, we can't easily test this.
+        // Instead, we'll construct a minimal handshake scenario.
+        let (server_reader2, server_writer2, mut cr, mut cw) = socket_pair();
+        let mut conn2 = Connection::new(server_reader2, server_writer2, Some("Test".to_string()));
+
+        // Client does handshake
+        write_packet(
+            &mut *cw,
+            &Packet {
+                channel_id: 0,
+                message_id: 1,
+                is_reply: false,
+                payload: HANDSHAKE_STRING.to_vec(),
+            },
+        ).unwrap();
+
+        let _reply = read_packet(&mut *cr).unwrap();
+
+        // Now run with unknown mode - should panic
+        run_test_server(&mut conn2, "nonexistent_mode");
+    }
+}

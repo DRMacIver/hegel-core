@@ -1196,4 +1196,210 @@ mod tests {
 
         conn.close();
     }
+
+    #[test]
+    fn test_is_protocol_debug_true() {
+        // We can't safely set env vars in parallel tests, but we can test
+        // the function indirectly by creating a connection with debug=true.
+        // The is_protocol_debug function reads HEGEL_PROTOCOL_DEBUG.
+        // Since env vars are process-global, we test the debug path by
+        // constructing a ConnectionInner with debug=true directly.
+        let (tx, _rx) = crossbeam_channel::unbounded::<Packet>();
+        let mut channels = HashMap::new();
+        channels.insert(0u32, tx);
+
+        let inner = Arc::new(ConnectionInner {
+            name: Some("DebugTest".to_string()),
+            debug: true,
+            running: AtomicBool::new(true),
+            writer: Mutex::new(Box::new(Vec::<u8>::new()) as Box<dyn Write + Send>),
+            channel_senders: Mutex::new(channels),
+            next_channel_id: Mutex::new(1),
+        });
+
+        // write_packet with debug=true should succeed (eprintln! is side-effect only)
+        let packet = Packet {
+            channel_id: 0,
+            message_id: 42,
+            is_reply: false,
+            payload: b"debug-test-payload".to_vec(),
+        };
+        inner.write_packet(&packet).unwrap();
+
+        // Also test reply path
+        let reply_packet = Packet {
+            channel_id: 0,
+            message_id: 43,
+            is_reply: true,
+            payload: b"debug-reply-payload".to_vec(),
+        };
+        inner.write_packet(&reply_packet).unwrap();
+    }
+
+    #[test]
+    fn test_debug_reader_loop_logging() {
+        // Exercises debug logging in reader_loop (lines 289-295, 304-307)
+        // by creating a connection with debug=true and sending packets through it
+        let (a, b) = UnixStream::pair().unwrap();
+        let a_clone = a.try_clone().unwrap();
+        let b_clone = b.try_clone().unwrap();
+
+        // Manually construct connection with debug=true
+        let mut initial_channels = HashMap::new();
+        let (control_tx, control_rx) = crossbeam_channel::unbounded();
+        initial_channels.insert(0u32, control_tx);
+
+        let inner = Arc::new(ConnectionInner {
+            name: Some("DebugReader".to_string()),
+            debug: true,
+            running: AtomicBool::new(true),
+            writer: Mutex::new(Box::new(a_clone) as Box<dyn Write + Send>),
+            channel_senders: Mutex::new(initial_channels),
+            next_channel_id: Mutex::new(1),
+        });
+
+        // Start reader loop in a thread
+        let reader_inner = Arc::clone(&inner);
+        let reader_handle = std::thread::spawn(move || {
+            reader_loop(reader_inner, Box::new(b) as Box<dyn Read + Send>);
+        });
+
+        // Send a normal packet from "client" side (writing to a, read from b)
+        let mut client_writer = b_clone;
+        write_packet(
+            &mut client_writer,
+            &Packet {
+                channel_id: 0,
+                message_id: 1,
+                is_reply: false,
+                payload: b"hello-debug".to_vec(),
+            },
+        ).unwrap();
+
+        // Wait for it to be processed
+        let packet = control_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(packet.payload, b"hello-debug");
+
+        // Now send a close-channel notification to exercise debug close logging (lines 304-307)
+        write_packet(
+            &mut client_writer,
+            &Packet {
+                channel_id: 0,
+                message_id: CLOSE_CHANNEL_MESSAGE_ID,
+                is_reply: false,
+                payload: CLOSE_CHANNEL_PAYLOAD.to_vec(),
+            },
+        ).unwrap();
+
+        // Give reader time to process the close
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        // Clean up
+        inner.close();
+        drop(client_writer);
+        reader_handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_register_duplicate_client_channel_panics() {
+        // Exercises the assertion in register_client_channel (line 198)
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+        let mut conn = Connection::new(server_reader, server_writer, Some("DupCh".to_string()));
+        do_handshake(&mut conn, &mut *client_writer, &mut *client_reader);
+
+        let _ch1 = conn.register_client_channel(1, Some("First".to_string()));
+
+        // Use catch_unwind to prevent panic-in-destructor abort
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ch2 = conn.register_client_channel(1, Some("Duplicate".to_string()));
+        }));
+        assert!(result.is_err(), "expected panic on duplicate channel registration");
+
+        // Clean up explicitly before drop
+        conn.close();
+    }
+
+    #[test]
+    fn test_connection_handle_duplicate_channel_panics() {
+        // Exercises the panic in ConnectionHandle::make_channel (line 260)
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+        let mut conn = Connection::new(server_reader, server_writer, Some("DupHandle".to_string()));
+        do_handshake(&mut conn, &mut *client_writer, &mut *client_reader);
+
+        let handle = conn.clone_for_thread();
+
+        // Pre-insert a channel_id that will collide with the next new_channel call
+        {
+            let (tx, _rx) = crossbeam_channel::unbounded();
+            let mut senders = handle.inner.channel_senders.lock().unwrap();
+            let next = *handle.inner.next_channel_id.lock().unwrap();
+            let next_channel_id = next << 1;
+            senders.insert(next_channel_id, tx);
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ch = handle.new_channel(Some("Collision".to_string()));
+        }));
+        assert!(result.is_err(), "expected panic on duplicate channel in handle");
+
+        conn.close();
+    }
+
+    #[test]
+    fn test_make_channel_duplicate_panics() {
+        // Exercises the panic in Connection::make_channel (lines 217-219)
+        let (server_reader, server_writer, mut client_reader, mut client_writer) = socket_pair();
+        let mut conn = Connection::new(server_reader, server_writer, Some("DupMake".to_string()));
+        do_handshake(&mut conn, &mut *client_writer, &mut *client_reader);
+
+        let _ch = conn.new_channel(Some("First".to_string()));
+
+        // Pre-insert a channel_id that will collide with the next new_channel call
+        {
+            let (tx, _rx) = crossbeam_channel::unbounded();
+            let mut senders = conn.inner.channel_senders.lock().unwrap();
+            let next = *conn.inner.next_channel_id.lock().unwrap();
+            let next_channel_id = next << 1;
+            senders.insert(next_channel_id, tx);
+        }
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ch2 = conn.new_channel(Some("Collision".to_string()));
+        }));
+        assert!(result.is_err(), "expected panic on duplicate channel");
+
+        conn.close();
+    }
+
+    #[test]
+    fn test_reader_loop_exits_when_not_running() {
+        // Exercises the break in reader_loop when running() is false (line 283)
+        let (a, b) = UnixStream::pair().unwrap();
+        let a_clone = a.try_clone().unwrap();
+
+        let mut initial_channels = HashMap::new();
+        let (control_tx, _control_rx) = crossbeam_channel::unbounded();
+        initial_channels.insert(0u32, control_tx);
+
+        let inner = Arc::new(ConnectionInner {
+            name: Some("BreakLoop".to_string()),
+            debug: false,
+            running: AtomicBool::new(true),
+            writer: Mutex::new(Box::new(a_clone) as Box<dyn Write + Send>),
+            channel_senders: Mutex::new(initial_channels),
+            next_channel_id: Mutex::new(1),
+        });
+
+        // Set running to false before starting
+        inner.running.store(false, Ordering::SeqCst);
+
+        // Reader loop should exit immediately at the running() check
+        let reader_inner = Arc::clone(&inner);
+        let handle = std::thread::spawn(move || {
+            reader_loop(reader_inner, Box::new(b) as Box<dyn Read + Send>);
+        });
+
+        // Should finish quickly
+        handle.join().unwrap();
+    }
 }

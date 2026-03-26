@@ -146,7 +146,7 @@ fn run_python_server(
     path.call_method1("insert", (0, &src_dir))?;
 
     // Register Rust types in the Python interpreter
-    hegel_core::pymodule::register_module(py)?;
+    hegel_core::py_module::register_module(py)?;
 
     // Set hypothesis home dir
     let config = py.import("hegel_hypothesis.configuration")?;
