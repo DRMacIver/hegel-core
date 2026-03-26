@@ -145,4 +145,15 @@ mod tests {
         let result = shrink_float(0.5, |x| x != x.floor());
         assert_eq!(result, 0.5);
     }
+
+    // Exercise line 75: non-integer float whose integer part is accepted by predicate,
+    // then shrink_integer further shrinks the integer part.
+    // shrink_float(7.3, |x| x >= 3.0): rounding/truncation steps find 7.0 or similar,
+    // then int_val=7, consider(7.0) succeeds, then shrink_integer(7, |v| consider(v as f64))
+    // further reduces to 3.0.
+    #[test]
+    fn test_shrink_non_integer_to_smaller_integer() {
+        let result = shrink_float(7.3, |x| x >= 3.0);
+        assert_eq!(result, 3.0);
+    }
 }

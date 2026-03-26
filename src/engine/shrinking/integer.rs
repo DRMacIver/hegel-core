@@ -179,6 +179,25 @@ mod tests {
         assert!(result <= 176, "got {result}, expected <= 176");
     }
 
+    // Exercise `value >= *current` return false (line 25):
+    // shrink_integer(3, |x| x >= 3) will try consider(0,...) and consider(1,...),
+    // both fail the predicate, then current stays at 3.
+    // During the process, the mask/shift/subtract steps propose values >= current
+    // that hit line 25.
+    #[test]
+    fn test_shrink_value_ge_current_rejected() {
+        // Initial=3, predicate requires x >= 3. Only 3 satisfies.
+        assert_eq!(shrink_integer(3, |x| x >= 3), 3);
+    }
+
+    // Exercise `current == 2` early return (line 42):
+    // shrink_integer(2, |x| x >= 2) tries 0 (rejected), 1 (rejected),
+    // then current is still 2, hits line 41-42.
+    #[test]
+    fn test_shrink_to_two_early_return() {
+        assert_eq!(shrink_integer(2, |x| x >= 2), 2);
+    }
+
     // Bulk cross-validation: >=threshold predicates always find exact threshold
     #[test]
     fn test_shrink_threshold_exact() {

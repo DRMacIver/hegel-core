@@ -841,4 +841,20 @@ mod tests {
         )];
         assert!(map_get_bool(&map, "k").is_none());
     }
+
+    // Exercise line 289: map_get_bool with an actual Bool value.
+    #[test]
+    fn test_map_get_bool_returns_some() {
+        let map = vec![(
+            ciborium::Value::Text("flag".into()),
+            ciborium::Value::Bool(true),
+        )];
+        assert_eq!(map_get_bool(&map, "flag"), Some(true));
+
+        let map2 = vec![(
+            ciborium::Value::Text("flag".into()),
+            ciborium::Value::Bool(false),
+        )];
+        assert_eq!(map_get_bool(&map2, "flag"), Some(false));
+    }
 }

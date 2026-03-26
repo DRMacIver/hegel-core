@@ -371,17 +371,21 @@ mod tests {
         assert!(matches!(result, Ok(false)));
     }
 
-    /// When a candidate node violates its own constraints, consider_new_nodes returns Ok(false) (lines 142-147).
+    /// When a candidate node violates its own constraints AND is simpler by sort_key,
+    /// consider_new_nodes returns Ok(false) at line 146.
+    /// The candidate must pass the sort_key check (line 137) to reach line 142.
     #[test]
     fn test_consider_new_nodes_unpermitted_choice_returns_false() {
-        // shrink_target has a large value; candidates have a value outside its own constraints.
-        let initial = make_result(vec![make_int_node(9, 0, 10)]);
+        // shrink_target has TWO nodes (sort_key length=2). Candidate has ONE node
+        // that is shorter (simpler by sort_key) but violates its own constraints.
+        let initial = make_result(vec![make_int_node(5, 0, 10), make_int_node(5, 0, 10)]);
         let mut shrinker = Shrinker::new(initial);
 
-        // Node claims its value is 15 but max is 10 — not permitted.
+        // One node with value=100 but max=10 — not permitted.
+        // sort_key = (1, [...]) which is shorter than (2, [...]), so it passes line 137.
         let bad_node = ChoiceNode {
             choice_type: ChoiceType::Integer,
-            value: ChoiceValue::Integer(15),
+            value: ChoiceValue::Integer(100),
             constraints: ChoiceConstraints::Integer(IntegerConstraints {
                 min_value: Some(0),
                 max_value: Some(10),

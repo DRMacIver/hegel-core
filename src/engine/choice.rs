@@ -571,6 +571,17 @@ mod tests {
         assert_eq!(choice_to_index(&ChoiceValue::Integer(3), &c), 1);
         // Far from shrink_towards on the below side: max_value - choice (line 222)
         assert_eq!(choice_to_index(&ChoiceValue::Integer(0), &c), 4);
+
+        // Trigger line 222 with shrink_towards closer to max_value:
+        // min=0, max=10, shrink_towards=8: below_dist=8, above_dist=2, 8 >= 2 => above exhausted first
+        // choice=0: distance=8, max-shrink=2, 8 > 2 => line 222: max_value - choice = 10 - 0 = 10
+        let c2 = ChoiceConstraints::Integer(IntegerConstraints {
+            min_value: Some(0),
+            max_value: Some(10),
+            weights: None,
+            shrink_towards: 8,
+        });
+        assert_eq!(choice_to_index(&ChoiceValue::Integer(0), &c2), 10);
     }
 
     // --- choice_to_index: String and Bytes arms ---

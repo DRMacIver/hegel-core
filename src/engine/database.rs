@@ -305,6 +305,44 @@ mod tests {
         assert!(db.fetch(b"any_key").is_empty());
     }
 
+    // Exercise the None branch of `if let Some(entry) = data.get_mut(key)` (line 169):
+    // Calling delete on a key that was never saved should be a no-op.
+    #[test]
+    fn test_in_memory_db_delete_nonexistent_key() {
+        let db = InMemoryExampleDatabase::new();
+        // Deleting from a key that doesn't exist should not panic
+        db.delete(b"nonexistent", b"value");
+        assert!(db.fetch(b"nonexistent").is_empty());
+    }
+
+    // Exercise the Err branch of fs::read_dir in DirectoryDB::fetch (line 78):
+    // When the key directory exists but fs::read fails, results should be empty.
+    // We create the key directory then make it unreadable (on Unix).
+    #[cfg(unix)]
+    #[test]
+    fn test_directory_db_fetch_unreadable_dir() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let db = DirectoryBasedExampleDatabase::new(dir.path());
+        db.save(b"key1", b"value1");
+
+        // Make the key directory unreadable
+        let key_path = db.key_path(b"key1");
+        let metadata = std::fs::metadata(&key_path).unwrap();
+        let mut perms = metadata.permissions();
+        perms.set_mode(0o000);
+        std::fs::set_permissions(&key_path, perms).unwrap();
+
+        // Fetch should return empty (can't read directory entries)
+        let fetched = db.fetch(b"key1");
+        assert!(fetched.is_empty());
+
+        // Restore permissions for cleanup
+        let mut perms2 = std::fs::metadata(&key_path).unwrap().permissions();
+        perms2.set_mode(0o755);
+        std::fs::set_permissions(&key_path, perms2).unwrap();
+    }
+
     #[test]
     fn test_in_memory_db_delete_removes_key_when_empty() {
         let db = InMemoryExampleDatabase::new();
