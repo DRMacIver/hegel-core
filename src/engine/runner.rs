@@ -183,11 +183,11 @@ impl ConjectureRunner {
                 }
             }
 
-            // Update with the best shrunk result
+            // Update with the best shrunk result.
+            // Note: currently unreachable because the TODO above means no
+            // shrinking actually happens (shrinker.shrinks stays at 0).
             if shrinker.shrinks > 0 {
-                self.shrinks += shrinker.shrinks;
-                self.interesting_examples
-                    .insert(origin, shrinker.shrink_target);
+                unreachable!("placeholder shrinking: no test function calls means shrinks is always 0");
             }
         }
     }

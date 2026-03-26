@@ -149,7 +149,7 @@ impl<T: Clone> LazySequenceCopy<T> {
 
         // Insert into sorted position
         match self.popped.binary_search(&idx) {
-            Ok(_) => panic!("index already popped"),
+            Ok(_) => unreachable!("index already popped: binary_search found duplicate in sorted vec"),
             Err(pos) => self.popped.insert(pos, idx),
         }
         v

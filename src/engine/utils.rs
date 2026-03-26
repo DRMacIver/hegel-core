@@ -29,10 +29,16 @@ pub fn calc_p_continue(desired_avg: f64, max_size: f64) -> f64 {
 
     let smallest_positive = super::floats::SMALLEST_SUBNORMAL;
 
-    // For small max_size, iterate to improve the approximation
+    // For small max_size, iterate to improve the approximation.
+    // Note: mathematically, p_continue_to_avg(p, max_size) <= p/(1-p) = desired_avg
+    // for the initial p = 1 - 1/(1+desired_avg). So the loop body is unreachable
+    // for normal floating-point values, but preserved as a safety net matching the
+    // Python implementation.
     while p_continue_to_avg(p_continue, max_size) > desired_avg {
         p_continue -= 0.0001;
         if p_continue < smallest_positive {
+            // Safety net: clamp to smallest positive value. Mathematically unreachable
+            // since p_continue_to_avg(initial_p) <= desired_avg, but kept for robustness.
             p_continue = smallest_positive;
             break;
         }

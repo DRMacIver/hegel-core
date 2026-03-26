@@ -70,7 +70,11 @@ pub fn shrink_float<F: FnMut(f64) -> bool>(initial: f64, mut predicate: F) -> f6
         return current;
     }
 
-    // Try to minimize the integer part
+    // Try to minimize the integer part.
+    // Note: the rounding loop above with p=0 always tries floor(current) which equals
+    // int_val as f64. If accepted, current becomes an integer (handled by the if-branch above).
+    // If rejected, it's in `seen`, so consider returns false here. This branch is effectively
+    // unreachable but kept as a safety net matching the Python implementation.
     if consider(int_val as f64, &mut current, &mut seen) {
         shrink_integer(int_val, |v| consider(v as f64, &mut current, &mut seen));
     }

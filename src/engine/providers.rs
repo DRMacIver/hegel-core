@@ -465,31 +465,27 @@ mod tests {
         assert!(result >= 0.0 && result <= 1.0);
     }
 
-    // Exercise line 319: clamp_float where resampled value falls in the disallowed
-    // zone (0 < abs < snz) AND snz > max_value, so result flips to -snz.
+    // Exercise line 317: clamp_float where resampled value falls in the disallowed
+    // zone (0 < abs < snz) and snz <= max_value, so result = snz.
+    // f=20.0 is out of range [0, 10], its mantissa bits produce fraction=0.25,
+    // giving result=0+10*0.25=2.5. Since 0 < 2.5 < 5.0 (snz), result becomes 5.0.
     #[test]
-    fn test_clamp_float_smallest_nonzero_exceeds_max() {
-        // min_value = -10.0, max_value = 0.001, smallest_nonzero_magnitude = 1.0
-        // An out-of-range input (e.g. 2.0) will be resampled into [min, max].
-        // If the resampled value lands near 0 (0 < abs < 1.0), snz > max_value (1.0 > 0.001),
-        // so result = -snz = -1.0, then clamped to [-10, 0.001] → -1.0.
-        let result = clamp_float(0.0001, -10.0, 0.001, 1.0);
-        // Result should be in [-10, 0.001] range
-        assert!(result >= -10.0 && result <= 0.001,
-            "expected result in [-10, 0.001], got {result}");
+    fn test_clamp_float_resampled_into_disallowed_zone_snz_in_range() {
+        let result = clamp_float(20.0, 0.0, 10.0, 5.0);
+        assert_eq!(result, 5.0,
+            "expected snz (5.0) when resampled value lands in disallowed zone, got {result}");
     }
 
-    // Exercise line 317-318: clamp_float where resampled value is in the disallowed zone
-    // but snz <= max_value, so result = snz.
+    // Exercise line 319: clamp_float where resampled value is in the disallowed
+    // zone AND snz > max_value, so result flips to -snz.
+    // f=1000.0 is out of range [-10, 0.5], its mantissa bits produce fraction≈0.953,
+    // giving result≈-10+10.5*0.953≈0.0078. Since 0 < 0.0078 < 1.0 (snz) and
+    // snz (1.0) > max_value (0.5), result = -snz = -1.0, clamped to [-10, 0.5] → -1.0.
     #[test]
-    fn test_clamp_float_smallest_nonzero_in_range() {
-        // min_value = 0.0, max_value = 10.0, snz = 1.0
-        // An out-of-range input with mantissa bits near 0 will resample close to min_value.
-        // If resampled to e.g. 0.5 (0 < 0.5 < 1.0), result = 1.0.
-        let result = clamp_float(0.0001, 0.0, 10.0, 1.0);
-        // Should either be the original (if permitted) or in [0, 10]
-        assert!(result >= 0.0 && result <= 10.0,
-            "expected result in [0, 10], got {result}");
+    fn test_clamp_float_resampled_into_disallowed_zone_snz_exceeds_max() {
+        let result = clamp_float(1000.0, -10.0, 0.5, 1.0);
+        assert_eq!(result, -1.0,
+            "expected -snz (-1.0) when snz > max_value, got {result}");
     }
 
     // --- Lines 37-39: from_rng constructor ---

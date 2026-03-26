@@ -146,7 +146,9 @@ impl ParetoFront {
         let n = self.front.len().min(10);
         for _ in 0..n {
             if self.front.len() <= 1 {
-                break;
+                // Removals happen after the loop, so front always has >= 2 elements
+                // here (we pushed at line 141 and the front was non-empty).
+                unreachable!("front always has >= 2 elements during the sampling loop");
             }
             let idx = self.rng.random_range(0..self.front.len());
             let candidate = &self.front[idx];
