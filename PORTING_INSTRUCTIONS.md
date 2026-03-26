@@ -87,7 +87,7 @@ method at a time if needed.
 - `sign_aware_lte`, `clamp`, `is_negative`, `next_up`, `next_down` — `hegel_hypothesis.internal.floats`
 - `calc_label_from_name`, `combine_labels`, `_calc_p_continue` — `hegel_hypothesis.internal.conjecture.utils`
 - `DirectoryBasedExampleDatabase` — `hegel.server` (database import)
-- `bits_to_bytes` — `hegel_hypothesis.internal.conjecture.junkdrawer`
+- `bits_to_bytes`, `find_integer`, `binary_search` — `hegel_hypothesis.internal.conjecture.junkdrawer`
 - `zigzag_index`, `zigzag_value` — `hegel_hypothesis.internal.conjecture.choice`
 
 ### Rust engine modules (library code with unit tests):

@@ -172,7 +172,7 @@ class IntList(Sequence[int]):
         self.__underlying = self._array_or_list(code, self.__underlying)
 
 
-def binary_search(lo: int, hi: int, f: Callable[[int], bool]) -> int:
+def _binary_search_python(lo: int, hi: int, f: Callable[[int], bool]) -> int:
     """Binary searches in [lo , hi) to find
     n such that f(n) == f(lo) but f(n + 1) != f(lo).
     It is implicitly assumed and will not be checked
@@ -403,7 +403,7 @@ class ensure_free_stackframes:
             _stackframe_limiter.exit_context(self.old_limit)
 
 
-def find_integer(f: Callable[[int], bool]) -> int:
+def _find_integer_python(f: Callable[[int], bool]) -> int:
     """Finds a (hopefully large) integer such that f(n) is True and f(n + 1) is
     False.
 
@@ -514,7 +514,7 @@ def endswith(l1: Sequence[T], l2: Sequence[T]) -> bool:
 
 
 try:
-    from hegel_core_rs import bits_to_bytes
+    from hegel_core_rs import bits_to_bytes, find_integer, binary_search
 except ImportError:
 
     def bits_to_bytes(n: int) -> int:
@@ -522,3 +522,6 @@ except ImportError:
         Equivalent to (n + 7) // 8, but slightly faster. This really is
         called enough times that that matters."""
         return (n + 7) >> 3
+
+    find_integer = _find_integer_python
+    binary_search = _binary_search_python
