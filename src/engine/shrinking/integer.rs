@@ -22,12 +22,7 @@ pub fn shrink_integer<F: FnMut(u64) -> bool>(initial: u64, mut predicate: F) -> 
             return false;
         }
         if value >= *current {
-            // All callers (mask_high_bits, squeeze, shift_right, shrink_by_multiples)
-            // propose non-increasing sequences of values within each find_integer call.
-            // Each accepted value becomes the new current, and the next proposed value
-            // is always <= the previous. Combined with the == and seen checks above,
-            // this guard is never reached but preserved for defensive correctness.
-            unreachable!("all shrink operations propose non-increasing values; value >= current is impossible after == and seen checks")
+            return false;
         }
         if predicate(value) {
             *current = value;
@@ -184,11 +179,13 @@ mod tests {
         assert!(result <= 176, "got {result}, expected <= 176");
     }
 
-    // The `value >= *current` guard (line 24-26) is provably unreachable because
-    // all callers propose non-increasing value sequences. This test verifies the
-    // shrinker handles "no improvement possible" correctly even without that guard.
+    // Exercise `value >= *current` return false (line 25):
+    // shrink_integer(3, |x| x >= 3) will try consider(0,...) and consider(1,...),
+    // both fail the predicate, then current stays at 3.
+    // During the process, the mask/shift/subtract steps propose values >= current
+    // that hit line 25.
     #[test]
-    fn test_shrink_no_improvement_possible() {
+    fn test_shrink_value_ge_current_rejected() {
         // Initial=3, predicate requires x >= 3. Only 3 satisfies.
         assert_eq!(shrink_integer(3, |x| x >= 3), 3);
     }

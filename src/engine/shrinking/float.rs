@@ -70,15 +70,13 @@ pub fn shrink_float<F: FnMut(f64) -> bool>(initial: f64, mut predicate: F) -> f6
         return current;
     }
 
-    // Safety net: try to minimize the integer part.
-    // Provably unreachable: the rounding loop above with p=0, scale=1.0 always computes
-    // floor(current) and passes it to consider, which adds it to `seen`. After the loop,
-    // int_val = floor(final_current). Since floor(C*s)/s = N + floor(s*frac)/s stays in
-    // [N, N+1) for all s=2^p, the integer floor never changes during the rounding loop.
-    // Therefore int_val == floor(initial_at_rounding_start) which is already in `seen`,
-    // so consider always returns false here.
+    // Try to minimize the integer part.
+    // Note: the rounding loop above with p=0 always tries floor(current) which equals
+    // int_val as f64. If accepted, current becomes an integer (handled by the if-branch above).
+    // If rejected, it's in `seen`, so consider returns false here. This branch is effectively
+    // unreachable but kept as a safety net matching the Python implementation.
     if consider(int_val as f64, &mut current, &mut seen) {
-        unreachable!("floor(current) was already added to seen at p=0 in the rounding loop")
+        shrink_integer(int_val, |v| consider(v as f64, &mut current, &mut seen));
     }
 
     current
