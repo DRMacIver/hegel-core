@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Orchestrate incremental porting of hegel-core from Python to Rust.
 
-Uses the Claude Agent SDK to manage a loop of: health check → plan →
-work → review → repeat until all Python is replaced.
+Uses the Claude Agent SDK to manage a loop of: health check -> plan ->
+work -> review -> repeat until all Python is replaced.
 
 Requires: pip install claude-agent-sdk
 """
@@ -19,6 +19,11 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ResultMessage,
+    SystemMessage,
+    TextBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
     query,
 )
 
@@ -217,6 +222,40 @@ is complete, say so.
 
 
 # ---------------------------------------------------------------------------
+# Transcript helpers
+# ---------------------------------------------------------------------------
+
+
+def _format_tool_input(name: str, inp: dict) -> str:
+    if name == "Bash":
+        return inp.get("command", str(inp))
+    if name == "Read":
+        return inp.get("file_path", str(inp))
+    if name == "Write":
+        path = inp.get("file_path", "")
+        content = inp.get("content", "")
+        return f"{path} ({len(content)} chars)"
+    if name == "Edit":
+        path = inp.get("file_path", "")
+        old = inp.get("old_string", "")
+        return f"{path}: {old[:80]}..."
+    if name in ("Grep", "Glob"):
+        return inp.get("pattern", str(inp))
+    return json.dumps(inp)[:200]
+
+
+def _truncate_output(text: str, max_lines: int = 30) -> str:
+    lines = text.split("\n")
+    if len(lines) <= max_lines:
+        return text
+    keep = max_lines // 2
+    omitted = len(lines) - max_lines
+    return "\n".join(
+        lines[:keep] + [f"  ... ({omitted} lines omitted) ..."] + lines[-keep:]
+    )
+
+
+# ---------------------------------------------------------------------------
 # Agent runner
 # ---------------------------------------------------------------------------
 
@@ -229,31 +268,68 @@ def phase_header(phase_num: int, total: int, name: str) -> None:
     print(f"\n[PHASE {phase_num}/{total}] {name}", flush=True)
 
 
-async def _drain_query(prompt, options, verbose):
-    """Run query() and collect results. Returns (text, session_id, cost, status)."""
-    text_parts = []
+async def _drain_query(prompt, options, role_tag):
+    """Run query() and collect results. Prints full transcript to stdout."""
+    text_parts: list[str] = []
     session_id = None
     cost = 0.0
     status = "success"
 
     async for msg in query(prompt=prompt, options=options):
-        if isinstance(msg, AssistantMessage):
-            # AssistantMessage has .usage but text is in content blocks
-            if hasattr(msg, "content"):
-                for block in msg.content:
-                    if hasattr(block, "text"):
-                        text_parts.append(block.text)
-                        if verbose:
-                            print(block.text, end="", flush=True)
+        if isinstance(msg, SystemMessage):
+            pass
+
+        elif isinstance(msg, UserMessage):
+            if isinstance(msg.content, str) and msg.content:
+                print(f"  [{role_tag}] USER: {msg.content[:300]}", flush=True)
+
+        elif isinstance(msg, AssistantMessage):
+            for block in msg.content:
+                if isinstance(block, TextBlock):
+                    text_parts.append(block.text)
+                    for line in block.text.split("\n"):
+                        print(f"  [{role_tag}] {line}", flush=True)
+
+                elif isinstance(block, ToolUseBlock):
+                    formatted = _format_tool_input(block.name, block.input)
+                    print(
+                        f"  [{role_tag}] TOOL {block.name}: {formatted}",
+                        flush=True,
+                    )
+
+                elif isinstance(block, ToolResultBlock):
+                    raw = block.content
+                    if raw is None:
+                        text = "(no output)"
+                    elif isinstance(raw, str):
+                        text = raw
+                    elif isinstance(raw, list):
+                        parts = []
+                        for item in raw:
+                            if isinstance(item, dict) and "text" in item:
+                                parts.append(item["text"])
+                            else:
+                                parts.append(str(item))
+                        text = "\n".join(parts)
+                    else:
+                        text = str(raw)
+
+                    text = _truncate_output(text)
+                    if block.is_error:
+                        print(
+                            f"  [{role_tag}] TOOL ERROR: {text[:200]}",
+                            flush=True,
+                        )
+                    else:
+                        for line in text.split("\n"):
+                            print(f"  [{role_tag}]   > {line}", flush=True)
+
         elif isinstance(msg, ResultMessage):
-            session_id = getattr(msg, "session_id", None)
+            session_id = msg.session_id
             cost = msg.total_cost_usd or 0.0
             if msg.result:
                 text_parts.append(msg.result)
-                if verbose:
-                    print(msg.result, end="", flush=True)
-            stop = getattr(msg, "stop_reason", None)
-            if stop and "max_turns" in str(stop):
+            if msg.stop_reason and "max_turns" in str(msg.stop_reason):
                 status = "max_turns"
 
     return "".join(text_parts), session_id, cost, status
@@ -265,9 +341,9 @@ async def run_agent(
     system_prompt: str,
     stats: RunStats,
     resume_session: str | None = None,
-    verbose: bool = False,
 ) -> AgentResult:
     config = AGENT_CONFIGS[role]
+    role_tag = role.upper()
     opts = ClaudeAgentOptions(
         system_prompt=system_prompt,
         max_turns=config.max_turns,
@@ -278,19 +354,18 @@ async def run_agent(
     )
 
     start = time.time()
-    log(role.upper(), "Starting...")
+    log(role_tag, "Starting...")
+    prompt_preview = prompt[:500] + ("..." if len(prompt) > 500 else "")
+    print(f"  [{role_tag}] PROMPT: {prompt_preview}", flush=True)
     stats.agents_run += 1
 
     try:
         text, session_id, cost, status = await asyncio.wait_for(
-            _drain_query(prompt, opts, verbose),
+            _drain_query(prompt, opts, role_tag),
             timeout=TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        # Try to nudge the session
-        log(role.upper(), "TIMEOUT (>15 min). Sending nudge...")
-        # We need the session_id but don't have it from the timed-out call.
-        # Start a fresh nudge attempt.
+        log(role_tag, "TIMEOUT (>15 min). Sending nudge...")
         try:
             text, session_id, cost, status = await asyncio.wait_for(
                 _drain_query(
@@ -302,13 +377,13 @@ async def run_agent(
                         permission_mode="bypassPermissions",
                         cwd=str(PROJECT_DIR),
                     ),
-                    verbose,
+                    role_tag,
                 ),
                 timeout=TIMEOUT_GRACE,
             )
             status = "timeout_recovered"
         except asyncio.TimeoutError:
-            log(role.upper(), "HARD TIMEOUT. Aborting.")
+            log(role_tag, "HARD TIMEOUT. Aborting.")
             return AgentResult(
                 status="timeout",
                 text="",
@@ -319,7 +394,7 @@ async def run_agent(
 
     duration = time.time() - start
     stats.total_cost_usd += cost
-    log(role.upper(), f"Done ({duration:.0f}s, ${cost:.2f})")
+    log(role_tag, f"Done ({duration:.0f}s, ${cost:.2f})")
 
     return AgentResult(
         status=status,
@@ -336,7 +411,6 @@ async def run_agent(
 
 
 def extract_json_block(text: str) -> dict | None:
-    """Find the last ```json ... ``` block in text and parse it."""
     pattern = r"```json\s*\n(.*?)\n\s*```"
     matches = re.findall(pattern, text, re.DOTALL)
     if not matches:
@@ -381,7 +455,6 @@ def parse_review_output(text: str) -> ReviewOutput | None:
 
 
 async def run_command(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
-    """Run a command and return (returncode, stdout, stderr)."""
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
@@ -398,10 +471,8 @@ async def run_command(cmd: list[str], timeout: int = 300) -> tuple[int, str, str
 
 
 async def run_tests(full: bool = False) -> tuple[bool, str]:
-    """Run test suites in fail-fast order. Returns (all_passed, details)."""
-    details = []
+    details: list[str] = []
 
-    # 1. cargo test
     start = time.time()
     rc, out, err = await run_command(["cargo", "test", "--lib", "--quiet"], timeout=120)
     elapsed = time.time() - start
@@ -411,7 +482,6 @@ async def run_tests(full: bool = False) -> tuple[bool, str]:
         return False, "\n".join(details)
     log("TEST", f"cargo test: PASS ({elapsed:.1f}s)")
 
-    # 2. pytest
     start = time.time()
     rc, out, err = await run_command(
         ["uv", "run", "pytest", "tests/", "-k", "not conformance", "--tb=short", "-q"],
@@ -424,12 +494,9 @@ async def run_tests(full: bool = False) -> tuple[bool, str]:
         return False, "\n".join(details)
     log("TEST", f"pytest: PASS ({elapsed:.1f}s)")
 
-    # 3. Conformance (only if full)
     if full:
         start = time.time()
-        rc, out, err = await run_command(
-            [str(CONFORMANCE_SCRIPT)], timeout=600
-        )
+        rc, out, err = await run_command([str(CONFORMANCE_SCRIPT)], timeout=600)
         elapsed = time.time() - start
         if rc != 0:
             details.append(f"conformance FAILED ({elapsed:.1f}s):\n{out}\n{err}")
@@ -441,7 +508,6 @@ async def run_tests(full: bool = False) -> tuple[bool, str]:
 
 
 async def check_coverage() -> tuple[bool, str]:
-    """Check Rust test coverage is 100% (excluding py_*.rs)."""
     rc, out, err = await run_command(
         [
             "cargo", "llvm-cov", "--lib",
@@ -456,7 +522,6 @@ async def check_coverage() -> tuple[bool, str]:
 
 
 async def check_git_clean() -> tuple[bool, str]:
-    """Check if git working tree is clean."""
     _, out, _ = await run_command(["git", "status", "--porcelain"])
     if out.strip():
         return False, f"Uncommitted changes:\n{out}"
@@ -464,25 +529,21 @@ async def check_git_clean() -> tuple[bool, str]:
 
 
 async def git_rev() -> str:
-    """Get current HEAD sha."""
     _, out, _ = await run_command(["git", "rev-parse", "HEAD"])
     return out.strip()
 
 
 async def git_diff_since(sha: str) -> str:
-    """Get diff since a given commit."""
     _, out, _ = await run_command(["git", "diff", f"{sha}..HEAD"])
     return out
 
 
 async def git_log_since(sha: str) -> str:
-    """Get log since a given commit."""
     _, out, _ = await run_command(["git", "log", "--oneline", f"{sha}..HEAD"])
     return out
 
 
 def count_python_files() -> int:
-    """Count Python files in src/ excluding __pycache__, reference/, scripts/."""
     count = 0
     src = PROJECT_DIR / "src"
     if not src.exists():
@@ -499,8 +560,7 @@ def count_python_files() -> int:
 # ---------------------------------------------------------------------------
 
 
-async def phase_health_check(stats: RunStats, verbose: bool) -> None:
-    """Ensure tests pass and git is clean. Run FIX agent if not."""
+async def phase_health_check(stats: RunStats) -> None:
     phase_header(1, 5, "Health Check")
 
     for attempt in range(5):
@@ -513,30 +573,28 @@ async def phase_health_check(stats: RunStats, verbose: bool) -> None:
 
         if not passed:
             log("FIX", f"Tests failing (attempt {attempt + 1}/5). Running fix agent...")
-            fix_prompt = (
+            await run_agent(
+                "fix",
                 f"The following tests are failing. Please diagnose and fix:\n\n"
-                f"{details}\n\n"
-                f"Run the tests after fixing to confirm they pass. "
-                f"Commit your fix."
+                f"{details}\n\nRun the tests after fixing to confirm they pass. "
+                f"Commit your fix.",
+                SYSTEM_FIX, stats,
             )
-            await run_agent("fix", fix_prompt, SYSTEM_FIX, stats, verbose=verbose)
 
         if not git_ok:
             log("FIX", f"Uncommitted changes (attempt {attempt + 1}/5). Running fix agent...")
-            fix_prompt = (
+            await run_agent(
+                "fix",
                 f"There are uncommitted changes in the repository:\n\n"
-                f"{git_details}\n\n"
-                f"Please review these changes, run tests, and commit them "
-                f"with an appropriate message. If the changes are broken, "
-                f"fix them first."
+                f"{git_details}\n\nPlease review these changes, run tests, and "
+                f"commit them with an appropriate message.",
+                SYSTEM_FIX, stats,
             )
-            await run_agent("fix", fix_prompt, SYSTEM_FIX, stats, verbose=verbose)
 
     raise RuntimeError("Health check failed after 5 attempts")
 
 
-async def phase_planning(stats: RunStats, verbose: bool) -> PlanOutput:
-    """Identify the next chunk of work."""
+async def phase_planning(stats: RunStats) -> PlanOutput:
     phase_header(2, 5, "Planning")
 
     porting_instructions = (PROJECT_DIR / "PORTING_INSTRUCTIONS.md").read_text()
@@ -551,7 +609,7 @@ async def phase_planning(stats: RunStats, verbose: bool) -> PlanOutput:
     )
 
     for attempt in range(3):
-        result = await run_agent("planning", prompt, SYSTEM_PLANNING, stats, verbose=verbose)
+        result = await run_agent("planning", prompt, SYSTEM_PLANNING, stats)
         plan = parse_plan_output(result.text)
         if plan:
             log("PLAN", plan.summary)
@@ -559,15 +617,13 @@ async def phase_planning(stats: RunStats, verbose: bool) -> PlanOutput:
 
         log("PLANNING", f"Failed to parse JSON output (attempt {attempt + 1}/3)")
         if result.session_id:
-            prompt = (
+            result = await run_agent(
+                "planning",
                 "Your previous response did not contain a valid JSON block. "
                 "Please output your plan as a ```json ... ``` block with the "
-                "required schema: summary, worker_prompt, estimated_complexity."
-            )
-            # Resume same session for the retry
-            result = await run_agent(
-                "planning", prompt, SYSTEM_PLANNING, stats,
-                resume_session=result.session_id, verbose=verbose,
+                "required schema: summary, worker_prompt, estimated_complexity.",
+                SYSTEM_PLANNING, stats,
+                resume_session=result.session_id,
             )
             plan = parse_plan_output(result.text)
             if plan:
@@ -577,51 +633,43 @@ async def phase_planning(stats: RunStats, verbose: bool) -> PlanOutput:
     raise RuntimeError("Planning failed after 3 attempts to get valid JSON")
 
 
-async def phase_work(
-    plan: PlanOutput, stats: RunStats, verbose: bool
-) -> tuple[str, str | None]:
-    """Execute the plan. Returns (before_sha, worker_session_id)."""
+async def phase_work(plan: PlanOutput, stats: RunStats) -> tuple[str, str | None]:
     phase_header(3, 5, "Work")
 
     before_sha = await git_rev()
-    result = await run_agent("worker", plan.worker_prompt, SYSTEM_WORKER, stats, verbose=verbose)
+    result = await run_agent("worker", plan.worker_prompt, SYSTEM_WORKER, stats)
     worker_session_id = result.session_id
 
-    # Run full tests (including conformance)
     passed, details = await run_tests(full=True)
     if not passed:
         log("WORK", "Tests failing after worker. Sending fix instructions...")
         if worker_session_id:
-            fix_prompt = (
+            result = await run_agent(
+                "worker",
                 f"The tests are failing after your changes:\n\n{details}\n\n"
                 f"If the conformance tests failed but cargo test and pytest "
                 f"passed, you MUST first write a test that reproduces the "
                 f"conformance failure, then fix the underlying issue.\n\n"
-                f"Fix the failures and commit."
-            )
-            result = await run_agent(
-                "worker", fix_prompt, SYSTEM_WORKER, stats,
-                resume_session=worker_session_id, verbose=verbose,
+                f"Fix the failures and commit.",
+                SYSTEM_WORKER, stats,
+                resume_session=worker_session_id,
             )
             worker_session_id = result.session_id
 
-    # Check coverage
     cov_ok, cov_details = await check_coverage()
     if not cov_ok:
         log("COVERAGE", "Below 100%. Sending coverage instructions...")
         if worker_session_id:
-            cov_prompt = (
+            result = await run_agent(
+                "worker",
                 f"Rust test coverage is below 100%:\n\n{cov_details}\n\n"
                 f"Add tests to cover the missing lines. Remember to exclude "
-                f"py_*.rs binding files. Commit when done."
-            )
-            result = await run_agent(
-                "worker", cov_prompt, SYSTEM_WORKER, stats,
-                resume_session=worker_session_id, verbose=verbose,
+                f"py_*.rs binding files. Commit when done.",
+                SYSTEM_WORKER, stats,
+                resume_session=worker_session_id,
             )
             worker_session_id = result.session_id
 
-    # Ensure everything is committed
     git_ok, git_details = await check_git_clean()
     if not git_ok:
         log("WORK", "Uncommitted changes after worker. Asking to commit...")
@@ -630,7 +678,7 @@ async def phase_work(
                 "worker",
                 f"You have uncommitted changes:\n{git_details}\nPlease commit them.",
                 SYSTEM_WORKER, stats,
-                resume_session=worker_session_id, verbose=verbose,
+                resume_session=worker_session_id,
             )
             worker_session_id = result.session_id
 
@@ -642,9 +690,7 @@ async def phase_review(
     before_sha: str,
     worker_session_id: str | None,
     stats: RunStats,
-    verbose: bool,
 ) -> ReviewOutput:
-    """Review the work. If rejected, resume worker session with feedback."""
     phase_header(4, 5, "Review")
 
     diff = await git_diff_since(before_sha)
@@ -659,7 +705,7 @@ async def phase_review(
     )
 
     for attempt in range(3):
-        result = await run_agent("review", review_prompt, SYSTEM_REVIEW, stats, verbose=verbose)
+        result = await run_agent("review", review_prompt, SYSTEM_REVIEW, stats)
         review = parse_review_output(result.text)
 
         if not review:
@@ -670,9 +716,8 @@ async def phase_review(
             log("REVIEW", "PASS")
             return review
 
-        log("REVIEW", f"FAIL — {'; '.join(review.issues)}")
+        log("REVIEW", f"FAIL: {'; '.join(review.issues)}")
 
-        # Resume the worker session with feedback
         if worker_session_id:
             log("REVIEW", "Sending feedback to worker...")
             worker_result = await run_agent(
@@ -680,11 +725,10 @@ async def phase_review(
                 f"The reviewer rejected your work:\n\n{review.feedback_for_worker}\n\n"
                 f"Please fix these issues and commit.",
                 SYSTEM_WORKER, stats,
-                resume_session=worker_session_id, verbose=verbose,
+                resume_session=worker_session_id,
             )
             worker_session_id = worker_result.session_id
 
-            # Update diff for next review round
             diff = await git_diff_since(before_sha)
             log_text = await git_log_since(before_sha)
             review_prompt = (
@@ -696,12 +740,12 @@ async def phase_review(
                 f"Review the updated work and output your verdict as a JSON block."
             )
 
-    # If we exhausted retries, return failure
-    return ReviewOutput(verdict="fail", issues=["Exhausted review retries"], feedback_for_worker="")
+    return ReviewOutput(
+        verdict="fail", issues=["Exhausted review retries"], feedback_for_worker=""
+    )
 
 
-async def phase_completion_check(stats: RunStats, verbose: bool) -> bool:
-    """Check if all Python files are gone. If so, run final review."""
+async def phase_completion_check(stats: RunStats) -> bool:
     phase_header(5, 5, "Completion Check")
 
     py_count = count_python_files()
@@ -716,10 +760,9 @@ async def phase_completion_check(stats: RunStats, verbose: bool) -> bool:
         "All Python files have been removed from src/. Please do a comprehensive "
         "final review: run all tests, check coverage, verify the binary works "
         "without Python, and check for any outstanding issues.",
-        SYSTEM_FINAL, stats, verbose=verbose,
+        SYSTEM_FINAL, stats,
     )
 
-    # Check if final review found issues
     text_lower = result.text.lower()
     if "remaining work" in text_lower or "outstanding" in text_lower or "todo" in text_lower:
         log("FINAL", "Final review found outstanding work. Continuing...")
@@ -734,12 +777,7 @@ async def phase_completion_check(stats: RunStats, verbose: bool) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def main_loop(
-    cost_limit: float,
-    verbose: bool,
-    max_iterations: int,
-    dry_run: bool,
-) -> None:
+async def main_loop(cost_limit: float, max_iterations: int, dry_run: bool) -> None:
     stats = RunStats()
 
     while stats.iterations < max_iterations:
@@ -756,36 +794,28 @@ async def main_loop(
         )
         print(f"{'=' * 60}", flush=True)
 
-        # Cost gate
         if stats.total_cost_usd >= cost_limit:
             print(f"\nCost limit ${cost_limit:.2f} reached. Stopping.")
             break
         if stats.total_cost_usd >= cost_limit * 0.8:
             log("COST", f"Warning: ${stats.total_cost_usd:.2f} / ${cost_limit:.2f} (80%+)")
 
-        # Phase 1: Health check
-        await phase_health_check(stats, verbose)
+        await phase_health_check(stats)
 
-        # Early exit: completion check
-        if await phase_completion_check(stats, verbose):
-            print("\n🎉 PORTING COMPLETE!")
+        if await phase_completion_check(stats):
+            print("\nPORTING COMPLETE!")
             break
 
-        # Phase 2: Planning
-        plan = await phase_planning(stats, verbose)
+        plan = await phase_planning(stats)
 
         if dry_run:
             print(f"\n[DRY RUN] Would execute plan: {plan.summary}")
             print(f"\nWorker prompt:\n{plan.worker_prompt}")
             break
 
-        # Phase 3: Work
-        before_sha, worker_session_id = await phase_work(plan, stats, verbose)
+        before_sha, worker_session_id = await phase_work(plan, stats)
+        await phase_review(plan, before_sha, worker_session_id, stats)
 
-        # Phase 4: Review
-        await phase_review(plan, before_sha, worker_session_id, stats, verbose)
-
-    # Summary
     elapsed = time.time() - stats.start_time
     elapsed_str = f"{int(elapsed // 60)}m{int(elapsed % 60):02d}s"
     print(f"\nFinished after {stats.iterations} iterations")
@@ -808,10 +838,6 @@ def main():
         help="Maximum total spend in USD (default: $50)",
     )
     parser.add_argument(
-        "--verbose", action="store_true",
-        help="Stream full agent output",
-    )
-    parser.add_argument(
         "--max-iterations", type=int, default=100,
         help="Maximum number of plan-work-review iterations",
     )
@@ -823,7 +849,6 @@ def main():
 
     asyncio.run(main_loop(
         cost_limit=args.cost_limit,
-        verbose=args.verbose,
         max_iterations=args.max_iterations,
         dry_run=args.dry_run,
     ))
