@@ -90,7 +90,7 @@ def int_to_float(value: int, width: int = 64) -> float:
     return reinterpret_bits(value, fmt_int, fmt_flt)
 
 
-def next_up(value: float, width: int = 64) -> float:
+def _next_up_python(value: float, width: int = 64) -> float:
     """Return the first float larger than finite `val` - IEEE 754's `nextUp`.
 
     From https://stackoverflow.com/a/10426033, with thanks to Mark Dickinson.
@@ -111,8 +111,28 @@ def next_up(value: float, width: int = 64) -> float:
     return reinterpret_bits(n, fmt_int_signed, fmt_flt)
 
 
+def _next_down_python(value: float, width: int = 64) -> float:
+    return -_next_up_python(-value, width)
+
+
+try:
+    from hegel_core_rs import next_up as _next_up_rs, next_down as _next_down_rs
+except ImportError:
+    _next_up_rs = None
+    _next_down_rs = None
+
+
+def next_up(value: float, width: int = 64) -> float:
+    """Return the first float larger than finite `val` - IEEE 754's `nextUp`."""
+    if width == 64 and _next_up_rs is not None:
+        return _next_up_rs(value)
+    return _next_up_python(value, width)
+
+
 def next_down(value: float, width: int = 64) -> float:
-    return -next_up(-value, width)
+    if width == 64 and _next_down_rs is not None:
+        return _next_down_rs(value)
+    return _next_down_python(value, width)
 
 
 def next_down_normal(value: float, width: int, *, allow_subnormal: bool) -> float:

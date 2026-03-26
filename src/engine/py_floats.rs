@@ -39,11 +39,25 @@ fn is_negative(x: f64) -> bool {
     floats::is_negative(x)
 }
 
+/// IEEE 754 nextUp for f64.
+#[pyfunction]
+fn next_up(value: f64) -> f64 {
+    floats::next_up(value)
+}
+
+/// IEEE 754 nextDown for f64.
+#[pyfunction]
+fn next_down(value: f64) -> f64 {
+    floats::next_down(value)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(float_to_lex, m)?)?;
     m.add_function(wrap_pyfunction!(lex_to_float, m)?)?;
     m.add_function(wrap_pyfunction!(sign_aware_lte, m)?)?;
     m.add_function(wrap_pyfunction!(clamp, m)?)?;
     m.add_function(wrap_pyfunction!(is_negative, m)?)?;
+    m.add_function(wrap_pyfunction!(next_up, m)?)?;
+    m.add_function(wrap_pyfunction!(next_down, m)?)?;
     Ok(())
 }
