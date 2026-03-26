@@ -183,23 +183,27 @@ def make_float_clamper(
     return float_clamper
 
 
-def sign_aware_lte(x: float | int, y: float | int) -> bool:
-    """Less-than-or-equals, but strictly orders -0.0 and 0.0"""
-    if x == 0.0 == y:
-        return math.copysign(1.0, x) <= math.copysign(1.0, y)
-    else:
-        return x <= y
+try:
+    from hegel_core_rs import sign_aware_lte, clamp
+except ImportError:
 
+    def sign_aware_lte(x: float | int, y: float | int) -> bool:
+        """Less-than-or-equals, but strictly orders -0.0 and 0.0"""
+        if x == 0.0 == y:
+            return math.copysign(1.0, x) <= math.copysign(1.0, y)
+        else:
+            return x <= y
 
-def clamp(lower: float | int, value: float | int, upper: float | int) -> float | int:
-    """Given a value and lower/upper bounds, 'clamp' the value so that
-    it satisfies lower <= value <= upper.  NaN is mapped to lower."""
-    # this seems pointless (and is for integers), but handles the -0.0/0.0 case.
-    if not sign_aware_lte(lower, value):
-        return lower
-    if not sign_aware_lte(value, upper):
-        return upper
-    return value
+    def clamp(
+        lower: float | int, value: float | int, upper: float | int
+    ) -> float | int:
+        """Given a value and lower/upper bounds, 'clamp' the value so that
+        it satisfies lower <= value <= upper.  NaN is mapped to lower."""
+        if not sign_aware_lte(lower, value):
+            return lower
+        if not sign_aware_lte(value, upper):
+            return upper
+        return value
 
 
 SMALLEST_SUBNORMAL = next_up(0.0)

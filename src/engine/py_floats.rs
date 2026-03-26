@@ -1,7 +1,7 @@
-//! PyO3 bindings for float lex encoding functions.
+//! PyO3 bindings for float utility functions.
 //!
-//! Exposes float_to_lex and lex_to_float with the same interface as
-//! hegel_hypothesis.internal.conjecture.floats.
+//! Exposes float_to_lex, lex_to_float (from conjecture/floats),
+//! and sign_aware_lte, clamp (from internal/floats).
 
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -20,8 +20,23 @@ fn lex_to_float(i: u64) -> f64 {
     floats::lex_to_float(i)
 }
 
+/// Less-than-or-equals with sign-aware -0.0/0.0 handling.
+#[pyfunction]
+fn sign_aware_lte(x: f64, y: f64) -> bool {
+    floats::sign_aware_lte(x, y)
+}
+
+/// Clamp a value to [lower, upper] with sign-aware -0.0/0.0 handling.
+/// NaN is mapped to lower.
+#[pyfunction]
+fn clamp(lower: f64, value: f64, upper: f64) -> f64 {
+    floats::clamp(lower, value, upper)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(float_to_lex, m)?)?;
     m.add_function(wrap_pyfunction!(lex_to_float, m)?)?;
+    m.add_function(wrap_pyfunction!(sign_aware_lte, m)?)?;
+    m.add_function(wrap_pyfunction!(clamp, m)?)?;
     Ok(())
 }
