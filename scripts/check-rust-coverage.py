@@ -62,9 +62,62 @@ class UncoveredLine:
         return "genuine"
 
 
-def run_coverage() -> Path | None:
-    """Run cargo llvm-cov and generate an LCOV report. Returns path or None."""
+@dataclass
+class WarningInfo:
+    """A compiler warning extracted from cargo output."""
+
+    file: str
+    line: int
+    message: str
+    is_unused_variable: bool
+
+
+def parse_warnings(stderr: str) -> list[WarningInfo]:
+    """Extract warnings from cargo stderr output."""
+    warnings: list[WarningInfo] = []
+    # Match: "warning: <message>\n --> <file>:<line>:<col>"
+    pattern = re.compile(
+        r"warning: (.+)\n\s*--> ([^:]+):(\d+):\d+",
+    )
+    for m in pattern.finditer(stderr):
+        message = m.group(1)
+        filepath = m.group(2)
+        line_num = int(m.group(3))
+        is_unused_var = "unused variable" in message
+        warnings.append(WarningInfo(
+            file=filepath,
+            line=line_num,
+            message=message,
+            is_unused_variable=is_unused_var,
+        ))
+    return warnings
+
+
+def format_warnings(warnings: list[WarningInfo]) -> str:
+    """Format warnings into actionable feedback."""
+    lines = ["COMPILER WARNINGS (must be fixed):", ""]
+
+    for w in warnings:
+        lines.append(f"  {w.file}:{w.line}: {w.message}")
+        if w.is_unused_variable:
+            lines.append(
+                "    -> Do NOT just prefix with _. Either USE the variable "
+                "(it was declared for a reason) or REMOVE it entirely "
+                "(along with the code that computed it)."
+            )
+
+    lines.append("")
+    lines.append("All warnings must be resolved. Do not suppress them.")
+    return "\n".join(lines)
+
+
+def run_coverage() -> tuple[Path | None, list[WarningInfo]]:
+    """Run cargo llvm-cov and generate an LCOV report.
+
+    Returns (lcov_path_or_None, warnings).
+    """
     lcov_path = PROJECT_DIR / "lcov.info"
+    all_warnings: list[WarningInfo] = []
 
     # Clean previous profdata
     result = subprocess.run(
@@ -79,10 +132,11 @@ def run_coverage() -> Path | None:
         ["cargo", "llvm-cov", "--no-report", "--lib"],
         capture_output=True, text=True, cwd=str(PROJECT_DIR),
     )
+    all_warnings.extend(parse_warnings(result.stderr))
     if result.returncode != 0:
         print(f"ERROR: cargo llvm-cov tests failed:\n{result.stdout}\n{result.stderr}",
               file=sys.stderr)
-        return None
+        return None, all_warnings
 
     # Generate LCOV report
     result = subprocess.run(
@@ -91,13 +145,13 @@ def run_coverage() -> Path | None:
     )
     if result.returncode != 0:
         print(f"ERROR: LCOV generation failed:\n{result.stderr}", file=sys.stderr)
-        return None
+        return None, all_warnings
 
     if not lcov_path.exists():
         print("ERROR: lcov.info was not generated", file=sys.stderr)
-        return None
+        return None, all_warnings
 
-    return lcov_path
+    return lcov_path, all_warnings
 
 
 def get_line_content(file_path: Path, line_number: int) -> str:
@@ -210,14 +264,47 @@ def format_report(uncovered: list[UncoveredLine]) -> tuple[bool, str]:
     return False, "\n".join(lines)
 
 
+def check_warnings_only() -> tuple[bool, list[WarningInfo]]:
+    """Run cargo check to detect warnings/errors without running tests."""
+    result = subprocess.run(
+        ["cargo", "check", "--lib"],
+        capture_output=True, text=True, cwd=str(PROJECT_DIR),
+    )
+    warnings = parse_warnings(result.stderr)
+    if result.returncode != 0:
+        print(f"ERROR: cargo check failed:\n{result.stderr}", file=sys.stderr)
+        return False, warnings
+    return True, warnings
+
+
 def main() -> int:
-    lcov_path = run_coverage()
+    # Step 1: Check for compile errors and warnings first
+    compiled, warnings = check_warnings_only()
+    if not compiled:
+        print("Compilation failed. Fix errors before running coverage.")
+        if warnings:
+            print()
+            print(format_warnings(warnings))
+        return 2
+
+    if warnings:
+        print(format_warnings(warnings))
+        return 1
+
+    # Step 2: Run coverage (no warnings/errors at this point)
+    lcov_path, cov_warnings = run_coverage()
     if lcov_path is None:
         return 2
 
+    # Coverage build might surface additional warnings (e.g. from cfg(coverage))
+    if cov_warnings:
+        print(format_warnings(cov_warnings))
+        return 1
+
+    # Step 3: Parse and report coverage gaps
     uncovered = parse_lcov(lcov_path)
     if not uncovered:
-        print("100% line coverage achieved!")
+        print("100% line coverage achieved! No warnings.")
         return 0
 
     passed, report = format_report(uncovered)
