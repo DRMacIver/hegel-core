@@ -19,8 +19,8 @@ HOOK_INPUT="$(cat)"
 
 # --- Criterion 1: cargo test passes ---
 check_cargo_test() {
-    if ! cargo test --lib --quiet 2>/dev/null; then
-        FAILURES+=("cargo test failed — fix test failures first!")
+    if ! timeout 600 cargo test --lib --quiet 2>/dev/null; then
+        FAILURES+=("cargo test failed or timed out — fix test failures first!")
     fi
 }
 
@@ -37,8 +37,8 @@ check_build() {
 
 # --- Criterion 3: hegel-rust test suite passes ---
 check_hegel_rust_tests() {
-    if ! "$PROJECT_DIR/scripts/run-hegel-rust-tests.sh" &>/dev/null; then
-        FAILURES+=("hegel-rust test suite failed")
+    if ! timeout 600 "$PROJECT_DIR/scripts/run-hegel-rust-tests.sh" &>/dev/null; then
+        FAILURES+=("hegel-rust test suite failed or timed out (10 min limit)")
     fi
 }
 
@@ -48,8 +48,8 @@ check_coverage() {
         FAILURES+=("cargo-llvm-cov not installed (run: cargo install cargo-llvm-cov)")
         return
     fi
-    if ! cargo llvm-cov --fail-under-lines 30 &>/dev/null; then
-        FAILURES+=("cargo test coverage is below 30%")
+    if ! timeout 600 cargo llvm-cov --fail-under-lines 30 &>/dev/null; then
+        FAILURES+=("cargo test coverage is below 30% or timed out")
     fi
 }
 
