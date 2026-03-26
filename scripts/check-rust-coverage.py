@@ -51,14 +51,39 @@ class UncoveredLine:
         """Lines in py_*.rs files — PyO3 wrappers excluded from coverage."""
         return bool(re.search(r"py_[^/]*\.rs$", str(self.file)))
 
+    def is_in_cfg_test(self) -> bool:
+        """Check if this line is inside a #[cfg(test)] module.
+
+        Scans backward from this line looking for #[cfg(test)].
+        Test code is not production code and shouldn't require coverage.
+        """
+        try:
+            with self.file.open() as f:
+                lines = f.readlines()
+        except OSError:
+            return False
+
+        # Walk backward from this line looking for #[cfg(test)]
+        idx = self.line_number - 1  # 0-indexed
+        brace_depth = 0
+        for i in range(min(idx, len(lines) - 1), -1, -1):
+            line = lines[i].strip()
+            # Count braces to track scope
+            brace_depth += line.count("}") - line.count("{")
+            if line == "#[cfg(test)]" and brace_depth <= 0:
+                return True
+        return False
+
     def category(self) -> str:
-        """Classify this uncovered line. Returns 'allowed' or 'genuine'."""
+        """Classify this uncovered line. Returns category name."""
         if self.is_structural_syntax():
             return "structural"
         if self.is_unreachable_or_todo():
             return "placeholder"
         if self.is_pyo3_binding():
             return "pyo3_binding"
+        if self.is_in_cfg_test():
+            return "test_code"
         return "genuine"
 
 
@@ -207,6 +232,7 @@ def format_report(uncovered: list[UncoveredLine]) -> tuple[bool, str]:
     structural = []
     placeholders = []
     pyo3 = []
+    test_code = []
     genuine = []
 
     for line in uncovered:
@@ -217,6 +243,8 @@ def format_report(uncovered: list[UncoveredLine]) -> tuple[bool, str]:
             placeholders.append(line)
         elif cat == "pyo3_binding":
             pyo3.append(line)
+        elif cat == "test_code":
+            test_code.append(line)
         else:
             genuine.append(line)
 
@@ -226,6 +254,7 @@ def format_report(uncovered: list[UncoveredLine]) -> tuple[bool, str]:
     lines.append(f"Uncovered closing braces (allowed): {len(structural)}")
     lines.append(f"Uncovered todo!/unreachable! (allowed): {len(placeholders)}")
     lines.append(f"Uncovered PyO3 bindings (excluded): {len(pyo3)}")
+    lines.append(f"Uncovered #[cfg(test)] code (excluded): {len(test_code)}")
     lines.append(f"Uncovered code lines: {len(genuine)}")
     lines.append("")
 
